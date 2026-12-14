@@ -29,12 +29,14 @@ write status reports. You read it; you don't edit it.
   [Axiom](https://github.com/AlexMollard/Axiom)'s repo-to-project map, and reads the new part
   of the session's transcript for activity times. Folders that Axiom doesn't know are
   ignored. Set `AXIOM_HOME` if Axiom isn't at `~/Axiom`.
-- **Estimated hours**: each commit, and each minute with Claude activity, is a moment.
+- **Estimated hours**: each of your commits, and each prompt you type to Claude, is a
+  moment. Claude's own replies don't count, so a long unattended run isn't your time.
   Moments up to 30 minutes apart join into a session, which counts its span plus 15 minutes,
   so a lone commit is a quarter hour. This is the approach of WakaTime and git-hours. Time
-  that leaves no commit or Claude activity, such as editor-only work, isn't seen. A commit
-  copied by a rebase, cherry-pick or fork keeps its author time and subject, so it counts
-  once.
+  shared by projects with parallel sessions is split between them, so a day never adds up to
+  more than it had. Time that leaves no commit or prompt, such as editor-only work or
+  meetings, isn't seen. A commit copied by a rebase, cherry-pick or fork keeps its author
+  time and subject, so it counts once.
 - **Work only** (`src/scope.mjs`): a repo counts as work only when a git remote matches a
   `workRemotes` regex in `config.json`, next to the database. Set `DOCKET_CONFIG` to use
   another file.
