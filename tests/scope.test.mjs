@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {assertWork, classify, workPatterns} from '../src/scope.mjs';
+import {assertWork, classify, workPatterns, workProjects} from '../src/scope.mjs';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'docket-scope-'));
 const repo = (name, remote) => {
@@ -17,7 +17,17 @@ const work = repo('work', 'git@git:Studio/game.git');
 const workSlash = repo('work-slash', 'git@git:/Studio/tools.git');
 const personal = repo('personal', 'https://github.com/someone/hobby.git');
 const bare = repo('bare');
+const nested = repo(path.join('outer', 'outer'), 'git@git:Studio/outer.git');
 const patterns = [/^git@git:\/?Studio\//i];
+
+test('lists Axiom projects whose repo, or same-named inner repo, is work', async () => {
+  const all = [
+    {name: 'Game', path: work}, {name: 'Game', path: personal}, {name: 'Tools', path: workSlash},
+    {name: 'Hobby', path: personal}, {name: 'Outer', path: path.join(tmp, 'outer')}, {name: 'Scratch', path: tmp},
+  ];
+  assert.deepEqual(await workProjects({patterns, locate: () => all}), ['Game', 'Outer', 'Tools']);
+  assert.deepEqual(await workProjects({patterns, locate: null}), []);
+});
 
 test('classifies repos by their remotes', () => {
   assert.equal(classify(work, patterns), 'work');

@@ -4,17 +4,25 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {logBetween, openStore, state} from './store.mjs';
+import {workProjects} from './scope.mjs';
 
 const PORT = Number(process.env.DOCKET_PORT || 4777);
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const types = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon'};
 const db = openStore();
 
+// Checking each Axiom repo runs git, so refresh the work-project list at most once a minute.
+let work = {at: 0, names: []};
+const workNames = async () => {
+  if (Date.now() - work.at > 60000) work = {at: Date.now(), names: await workProjects()};
+  return work.names;
+};
+
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (req.method !== 'GET') { res.writeHead(405).end(); return; }
   if (url.pathname === '/api/state') {
-    res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(state(db)));
+    res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify({...state(db), workProjects: await workNames()}));
     return;
   }
   if (url.pathname === '/api/log') {

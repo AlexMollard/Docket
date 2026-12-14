@@ -64,4 +64,7 @@ test('copy text lists each project with status, finished and open work', () => {
   assert.match(text, /^Week of 14 Dec: x\./);
   assert.match(text, /Game A \(On track, due Thu 17 Dec\)\n {2}Finished: Fixed the drop crash \(Tue 15\)\n {2}Open: Networking/);
   assert.match(text, /Game B \(No open work\)\n {2}Finished: Reproduced the crash \(Mon 14\)/);
+  const withKnown = projectNotes(tasks, [], true, ['Game A', 'Game C']);
+  assert.deepEqual(withKnown.map(n => [n.project, n.status.text]), [['Game A', 'On track, due Thu 17 Dec'], ['Game C', 'No open work']]);
+  assert.deepEqual(projectNotes(tasks, [], false, ['Game C']), [], 'past periods only list projects with activity');
 });

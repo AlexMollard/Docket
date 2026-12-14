@@ -39,6 +39,19 @@ export async function axiomLocate() {
   } catch { return null; }
 }
 
+// Axiom projects whose repo is work: the mapped folder itself, or a same-named repo inside it (F:/game/game).
+export async function workProjects({patterns = workPatterns(), locate} = {}) {
+  const find = locate === undefined ? await axiomLocate() : locate;
+  if (!find) return [];
+  const names = new Set();
+  for (const location of find({})) {
+    if (names.has(location.name)) continue;
+    const dirs = [location.path, path.join(location.path, path.basename(location.path))];
+    if (dirs.some(dir => classify(dir, patterns) === 'work')) names.add(location.name);
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
 // Throws for a session in a personal repo, or a project name Axiom maps to a non-work repo.
 export async function assertWork(project, {cwd = process.cwd(), patterns = workPatterns(), locate} = {}) {
   if (classify(cwd, patterns) === 'personal') throw new Error('This session is in a personal repository. Docket only tracks work projects.');

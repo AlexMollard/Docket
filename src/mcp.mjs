@@ -3,21 +3,25 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
 import {pathToFileURL} from 'node:url';
 import {addLog, getTask, listTasks, openStore, projects, report, stats, STATUSES, upsertTask} from './store.mjs';
-import {assertWork} from './scope.mjs';
+import {assertWork, workProjects} from './scope.mjs';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.');
 const text = s => ({content: [{type: 'text', text: typeof s === 'string' ? s : JSON.stringify(s, null, 1)}]});
 
-export function createServer(db, {checkWork = assertWork} = {}) {
+export function createServer(db, {checkWork = assertWork, listWork = workProjects} = {}) {
   const server = new McpServer({name: 'docket', version: '0.1.0'});
   const tool = (name, description, inputSchema, run) => server.registerTool(name, {description, inputSchema}, async args => {
     try { return text(await run(args)); }
     catch (error) { return {isError: true, content: [{type: 'text', text: error.message}]}; }
   });
 
-  tool('tasks', "Alex's open tasks, ranked: first is what to work on next. Also returns known project names (reuse them exactly) and load stats. Call before adding a task, to update an existing one instead of duplicating it.", {
+  tool('tasks', "Alex's open tasks, ranked: first is what to work on next. Also returns every work project name (from Axiom and Docket; reuse them exactly) and load stats. Call before adding a task, to update an existing one instead of duplicating it.", {
     project: z.string().optional(), include_closed: z.boolean().optional(),
-  }, ({project, include_closed}) => ({tasks: listTasks(db, {project, includeClosed: include_closed}), projects: projects(db), stats: stats(db)}));
+  }, async ({project, include_closed}) => ({
+    tasks: listTasks(db, {project, includeClosed: include_closed}),
+    projects: [...new Set([...projects(db), ...await listWork()])].sort((a, b) => a.localeCompare(b)),
+    stats: stats(db),
+  }));
 
   tool('task', 'Work projects only: personal projects are refused. Add a task (no id) or update one (with id). Set due to the date the asker wants, and agent_when plus agent_why to your own honest estimate. Ticket refs go in ref. Setting status done also logs it as done today (done_note overrides the text).', {
     id: z.number().int().optional(),

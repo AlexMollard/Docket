@@ -105,8 +105,9 @@ export function projectStatus(open) {
   return {text: 'Not started', tone: 'muted'};
 }
 
-export function projectNotes(tasks, log, current) {
-  const names = [...new Set([...log.filter(l => l.kind !== 'switch').map(l => l.project), ...(current ? tasks.map(t => t.project) : [])])];
+// The current period also lists every known work project, even with nothing logged.
+export function projectNotes(tasks, log, current, known = []) {
+  const names = [...new Set([...log.filter(l => l.kind !== 'switch').map(l => l.project), ...(current ? [...tasks.map(t => t.project), ...known] : [])])];
   return names.map(project => {
     const open = tasks.filter(t => t.project === project);
     const done = log.filter(l => l.project === project && l.kind === 'done');
