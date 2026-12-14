@@ -20,6 +20,17 @@ write status reports. You read it; you don't edit it.
   <project>" once a day per project, using [Axiom](https://github.com/AlexMollard/Axiom)'s
   repo-to-project map. Folders that Axiom doesn't know are ignored. Set `AXIOM_HOME` if
   Axiom isn't at `~/Axiom`.
+- **Work only** (`src/scope.mjs`): a repo counts as work only when a git remote matches a
+  `workRemotes` regex in `config.json`, next to the database. Set `DOCKET_CONFIG` to use
+  another file.
+  - The hook skips any repo that isn't work.
+  - The MCP server refuses writes from a session in a non-work repo, and refuses project
+    names that Axiom maps to one.
+  - With no config, nothing counts as work.
+
+  ```json
+  {"workRemotes": ["^git@git\\.example\\.com:YourStudio/"]}
+  ```
 - **UI backend** (`src/server.mjs`): read-only, on `127.0.0.1:4777`. It serves
   `/api/state`, `/api/log?from=&to=` and the built UI.
 - **UI** (`client/`, React 19 + Vite): two screens.
