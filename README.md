@@ -29,7 +29,11 @@ write status reports. You read it; you don't edit it.
 - **Work only** (`src/scope.mjs`): a repo counts as work only when a git remote matches a
   `workRemotes` regex in `config.json`, next to the database. Set `DOCKET_CONFIG` to use
   another file.
-  - The hook skips any repo that isn't work.
+  - A project's repos are its Axiom locations that are repos, or a same-named subfolder repo
+    (`F:/game/game`). Any other repo in a workspace belongs in Axiom as an additional root.
+  - The hook skips any repo that isn't work. A session in a project folder that isn't a repo
+    itself is credited when that project has a work repo.
+  - Backfill counts each commit once, even when several clones or forks hold it.
   - The MCP server refuses writes from a session in a non-work repo, and refuses project
     names that Axiom maps to one.
   - With no config, nothing counts as work.
