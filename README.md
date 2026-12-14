@@ -8,11 +8,17 @@ write status reports. You read it; you don't edit it.
 
 - **Store**: SQLite (`node:sqlite`) at `%LOCALAPPDATA%\Docket\docket.db`. Set `DOCKET_DB` to
   use another file. Your data never lives in this repo.
-- **MCP server** (`src/mcp.mjs`), four tools:
+- **MCP server** (`src/mcp.mjs`), six tools:
   - `tasks`: open tasks, ranked
-  - `task`: add or update a task
-  - `log`: record done work, a switch, or a note
+  - `task`: add or update a task; `done_day` records a task finished on an earlier day
+  - `log`: add an entry (done, worked, switch or note), on any past `day`; or, with an
+    `id`, correct an entry or `remove` it
+  - `activity`: logged entries with their ids, for checking and correcting
+  - `backfill`: log "worked" days from your own commits (the repo's `user.email`) in every
+    work repo. Days already logged are kept, so running it again is safe.
   - `report`: facts for a status report
+
+  Days in the future are refused.
 - **Ranking**: work you can act on comes before waiting work. Then the earlier of the
   asked-for `due` date and the agent's own `agent_when` estimate. Then who asked
   (boss, then team, then you).

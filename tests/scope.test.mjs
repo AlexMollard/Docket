@@ -4,7 +4,8 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {assertWork, classify, workPatterns, workProjects} from '../src/scope.mjs';
+import {assertWork, backfillFromGit, classify, workPatterns, workProjects} from '../src/scope.mjs';
+import {addLog, logBetween, openStore} from '../src/store.mjs';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'docket-scope-'));
 const repo = (name, remote) => {
@@ -27,6 +28,27 @@ test('lists Axiom projects whose repo, or same-named inner repo, is work', async
   ];
   assert.deepEqual(await workProjects({patterns, locate: () => all}), ['Game', 'Outer', 'Tools']);
   assert.deepEqual(await workProjects({patterns, locate: null}), []);
+});
+
+test('backfills worked days from your own commits only, keeping existing days', async () => {
+  const dir = repo('history', 'git@git:Studio/history.git');
+  const git = (args, env = {}) => execFileSync('git', ['-C', dir, ...args], {env: {...process.env, ...env}});
+  git(['config', 'user.email', 'me@studio.test']);
+  git(['config', 'user.name', 'Me']);
+  const commit = (day, email) => git(['commit', '-q', '--allow-empty', '-m', day],
+    {GIT_AUTHOR_DATE: `${day}T10:00:00`, GIT_COMMITTER_DATE: `${day}T10:00:00`, GIT_AUTHOR_EMAIL: email});
+  commit('2026-12-01', 'me@studio.test');
+  commit('2026-12-01', 'me@studio.test');
+  commit('2026-12-02', 'someone@studio.test');
+  commit('2026-12-03', 'me@studio.test');
+  commit('2026-11-20', 'me@studio.test');
+  const db = openStore(':memory:');
+  const now = new Date('2026-12-15T10:00:00');
+  addLog(db, {kind: 'worked', project: 'History', text: 'hook', day: '2026-12-03'}, {now});
+  const result = await backfillFromGit(db, {since: '2026-12-01', until: '2026-12-15', repos: [{name: 'History', dir}], now});
+  assert.deepEqual(result, [{project: 'History', commitDays: 2, added: 1}]);
+  assert.deepEqual(logBetween(db, '2026-11-01', '2026-12-31').map(l => [l.day, l.text]), [['2026-12-01', '2 commits'], ['2026-12-03', 'hook']]);
+  await assert.rejects(backfillFromGit(db, {since: '2026-12-20', repos: [], now}), /future/);
 });
 
 test('classifies repos by their remotes', () => {

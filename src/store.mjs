@@ -85,8 +85,20 @@ export function getTask(db, id) {
 
 const FIELDS = ['project', 'title', 'status', 'asked_by', 'ref', 'due', 'agent_when', 'agent_why'];
 
+// Backfilled days must be real calendar days, and not in the future.
+export function checkDay(day, now = new Date()) {
+  if (day == null) return;
+  const [y, m, d] = String(day).split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || date.getMonth() !== m - 1 || date.getDate() !== d) throw new Error(`${day} is not a valid YYYY-MM-DD day.`);
+  if (day > localDay(now)) throw new Error(`${day} is in the future; activity can only be logged for today or earlier.`);
+}
+
 export function upsertTask(db, input, {now = new Date(), source} = {}) {
+  checkDay(input.done_day, now);
   const at = now.toISOString();
+  // A backfilled finish is stamped at noon local time on that day.
+  const doneAt = input.done_day ? new Date(`${input.done_day}T12:00:00`).toISOString() : at;
   let task;
   if (input.id != null) {
     const before = getTask(db, input.id);
@@ -96,15 +108,16 @@ export function upsertTask(db, input, {now = new Date(), source} = {}) {
       const closing = input.status && ['done', 'dropped'].includes(input.status) && !['done', 'dropped'].includes(before.status);
       const reopening = input.status && !['done', 'dropped'].includes(input.status);
       db.prepare(`UPDATE tasks SET ${changes.map(f => `${f} = ?`).join(', ')}, updated_at = ?, done_at = ? WHERE id = ?`)
-        .run(...changes.map(f => input[f] ?? null), at, closing ? at : reopening ? null : before.done_at, input.id);
+        .run(...changes.map(f => input[f] ?? null), at, closing ? doneAt : reopening ? null : before.done_at, input.id);
     }
     task = getTask(db, input.id);
-    if (input.status === 'done' && before.status !== 'done') addLog(db, {kind: 'done', project: task.project, task_id: task.id, text: input.done_note || task.title, source}, {now});
+    if (input.status === 'done' && before.status !== 'done') addLog(db, {kind: 'done', project: task.project, task_id: task.id, text: input.done_note || task.title, source, day: input.done_day}, {now});
   } else {
     if (!input.project || !input.title) throw new Error('A new task needs project and title.');
     const {lastInsertRowid} = db.prepare(`INSERT INTO tasks (${FIELDS.join(', ')}, created_at, updated_at, done_at) VALUES (${FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`)
-      .run(...FIELDS.map(f => f === 'status' ? (input.status || 'todo') : (input[f] ?? null)), at, at, input.status === 'done' ? at : null);
+      .run(...FIELDS.map(f => f === 'status' ? (input.status || 'todo') : (input[f] ?? null)), at, at, input.status === 'done' ? doneAt : null);
     task = getTask(db, Number(lastInsertRowid));
+    if (input.status === 'done') addLog(db, {kind: 'done', project: task.project, task_id: task.id, text: input.done_note || task.title, source, day: input.done_day}, {now});
   }
   return task;
 }
@@ -113,9 +126,41 @@ export function addLog(db, {kind, project, text, task_id = null, asked_by = null
   if (!LOG_KINDS.includes(kind)) throw new Error(`kind must be one of ${LOG_KINDS.join(', ')}.`);
   if (!project || !text) throw new Error('A log entry needs project and text.');
   if (task_id != null && !getTask(db, task_id)) throw new Error(`No task with id ${task_id}.`);
+  checkDay(day, now);
   const sql = `INSERT ${kind === 'worked' ? 'OR IGNORE ' : ''}INTO log (at, day, kind, project, task_id, text, asked_by, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
-  const {changes} = db.prepare(sql).run(now.toISOString(), day || localDay(now), kind, project, task_id, text, asked_by, source);
-  return changes > 0;
+  const {changes, lastInsertRowid} = db.prepare(sql).run(now.toISOString(), day || localDay(now), kind, project, task_id, text, asked_by, source);
+  return changes > 0 ? getLog(db, Number(lastInsertRowid)) : null;
+}
+
+export function getLog(db, id) {
+  return db.prepare('SELECT * FROM log WHERE id = ?').get(id);
+}
+
+const LOG_FIELDS = ['kind', 'project', 'text', 'day', 'task_id', 'asked_by'];
+
+// Corrects an entry in place; a worked day that already exists for that project is refused.
+export function updateLog(db, id, input, {now = new Date()} = {}) {
+  const before = getLog(db, id);
+  if (!before) throw new Error(`No activity entry with id ${id}.`);
+  const changes = LOG_FIELDS.filter(f => input[f] !== undefined);
+  if (input.kind !== undefined && !LOG_KINDS.includes(input.kind)) throw new Error(`kind must be one of ${LOG_KINDS.join(', ')}.`);
+  if (input.task_id != null && !getTask(db, input.task_id)) throw new Error(`No task with id ${input.task_id}.`);
+  checkDay(input.day, now);
+  if (!changes.length) return before;
+  try {
+    db.prepare(`UPDATE log SET ${changes.map(f => `${f} = ?`).join(', ')} WHERE id = ?`).run(...changes.map(f => input[f] ?? null), id);
+  } catch (error) {
+    if (/UNIQUE/.test(error.message)) throw new Error('That project already has a worked entry on that day.');
+    throw error;
+  }
+  return getLog(db, id);
+}
+
+export function removeLog(db, id) {
+  const entry = getLog(db, id);
+  if (!entry) throw new Error(`No activity entry with id ${id}.`);
+  db.prepare('DELETE FROM log WHERE id = ?').run(id);
+  return entry;
 }
 
 export function recentLog(db, {days = 14, now = new Date()} = {}) {
@@ -123,7 +168,8 @@ export function recentLog(db, {days = 14, now = new Date()} = {}) {
   return db.prepare('SELECT * FROM log WHERE day >= ? ORDER BY day DESC, at DESC, id DESC').all(since);
 }
 
-export function logBetween(db, from, to) {
+export function logBetween(db, from, to, project) {
+  if (project) return db.prepare('SELECT * FROM log WHERE day BETWEEN ? AND ? AND project = ? COLLATE NOCASE ORDER BY day, at, id').all(from, to, project);
   return db.prepare('SELECT * FROM log WHERE day BETWEEN ? AND ? ORDER BY day, at, id').all(from, to);
 }
 

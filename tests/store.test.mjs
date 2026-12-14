@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {addLog, listTasks, openStore, recentLog, report, stats, upsertTask} from '../src/store.mjs';
+import {addLog, listTasks, logBetween, openStore, recentLog, removeLog, report, stats, updateLog, upsertTask} from '../src/store.mjs';
 
 const now = new Date('2026-12-15T10:00:00');
 
@@ -29,9 +29,35 @@ test('finishing a task logs it once and closes it; reopening clears done_at', ()
 
 test('worked entries are deduplicated per project per day', () => {
   const db = openStore(':memory:');
-  assert.equal(addLog(db, {kind: 'worked', project: 'P', text: 'a'}, {now}), true);
-  assert.equal(addLog(db, {kind: 'worked', project: 'P', text: 'b'}, {now}), false);
-  assert.equal(addLog(db, {kind: 'worked', project: 'Q', text: 'c'}, {now}), true);
+  assert.equal(addLog(db, {kind: 'worked', project: 'P', text: 'a'}, {now}).text, 'a');
+  assert.equal(addLog(db, {kind: 'worked', project: 'P', text: 'b'}, {now}), null);
+  assert.ok(addLog(db, {kind: 'worked', project: 'Q', text: 'c'}, {now}));
+});
+
+test('backfills past days, edits and removes entries, refuses future days', () => {
+  const db = openStore(':memory:');
+  const entry = addLog(db, {kind: 'done', project: 'P', text: 'old fix', day: '2026-12-01'}, {now});
+  assert.equal(entry.day, '2026-12-01');
+  assert.throws(() => addLog(db, {kind: 'done', project: 'P', text: 'x', day: '2026-12-16'}, {now}), /future/);
+  assert.throws(() => addLog(db, {kind: 'done', project: 'P', text: 'x', day: '2026-02-30'}, {now}), /not a valid/);
+  assert.equal(updateLog(db, entry.id, {text: 'older fix', day: '2026-11-30'}, {now}).day, '2026-11-30');
+  addLog(db, {kind: 'worked', project: 'P', text: 'w', day: '2026-12-02'}, {now});
+  const second = addLog(db, {kind: 'worked', project: 'P', text: 'w', day: '2026-12-03'}, {now});
+  assert.throws(() => updateLog(db, second.id, {day: '2026-12-02'}, {now}), /already has a worked entry/);
+  assert.equal(removeLog(db, entry.id).text, 'older fix');
+  assert.throws(() => removeLog(db, entry.id), /No activity entry/);
+  assert.deepEqual(logBetween(db, '2026-12-01', '2026-12-31', 'p').map(l => l.day), ['2026-12-02', '2026-12-03']);
+});
+
+test('a task finished on a past day is logged on that day', () => {
+  const db = openStore(':memory:');
+  const t = upsertTask(db, {project: 'P', title: 'crash fix', status: 'doing'}, {now});
+  const done = upsertTask(db, {id: t.id, status: 'done', done_day: '2026-12-10'}, {now});
+  assert.equal(done.done_at, new Date('2026-12-10T12:00:00').toISOString());
+  assert.deepEqual(recentLog(db, {now}).map(l => [l.kind, l.day]), [['done', '2026-12-10']]);
+  const born = upsertTask(db, {project: 'P', title: 'shipped', status: 'done', done_day: '2026-12-11'}, {now});
+  assert.ok(born.done_at);
+  assert.equal(recentLog(db, {now}).length, 2);
 });
 
 test('rejects bad input', () => {

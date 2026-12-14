@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {defaultDbPath} from './store.mjs';
+import {addLog, checkDay, defaultDbPath, localDay} from './store.mjs';
 
 export const configFile = () => process.env.DOCKET_CONFIG || path.join(path.dirname(defaultDbPath()), 'config.json');
 
@@ -40,16 +40,51 @@ export async function axiomLocate() {
 }
 
 // Axiom projects whose repo is work: the mapped folder itself, or a same-named repo inside it (F:/game/game).
-export async function workProjects({patterns = workPatterns(), locate} = {}) {
+export async function workRepos({patterns = workPatterns(), locate} = {}) {
   const find = locate === undefined ? await axiomLocate() : locate;
   if (!find) return [];
-  const names = new Set();
+  const repos = new Map();
   for (const location of find({})) {
-    if (names.has(location.name)) continue;
-    const dirs = [location.path, path.join(location.path, path.basename(location.path))];
-    if (dirs.some(dir => classify(dir, patterns) === 'work')) names.add(location.name);
+    if (repos.has(location.name)) continue;
+    const dir = [location.path, path.join(location.path, path.basename(location.path))].find(d => classify(d, patterns) === 'work');
+    if (dir) repos.set(location.name, dir);
   }
-  return [...names].sort((a, b) => a.localeCompare(b));
+  return [...repos].map(([name, dir]) => ({name, dir})).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function workProjects(options) {
+  return (await workRepos(options)).map(repo => repo.name);
+}
+
+// Days with commits by the repo's configured author (user.email) between since and until, inclusive.
+export function commitDays(dir, since, until) {
+  const git = args => execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 120000, maxBuffer: 64 * 1024 * 1024});
+  let email;
+  try { email = git(['config', 'user.email']).trim(); } catch { return {email: null, days: new Map()}; }
+  // No --since: git stops walking at the first older commit, which drops days from rebased or cherry-picked history.
+  const author = `<${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`;
+  const out = git(['log', '--all', `--author=${author}`, '--format=%ad', '--date=short']);
+  const days = new Map();
+  for (const day of out.split('\n').filter(d => d && d >= since && d <= until)) days.set(day, (days.get(day) || 0) + 1);
+  return {email, days};
+}
+
+// Logs a "worked" day for each day with your commits in each work repo; days already logged are kept as they are.
+export async function backfillFromGit(db, {since, until = localDay(), repos, now = new Date()} = {}) {
+  checkDay(since, now);
+  checkDay(until, now);
+  if (since > until) throw new Error('since must be on or before until.');
+  const results = [];
+  for (const {name, dir} of repos ?? await workRepos()) {
+    const {email, days} = commitDays(dir, since, until);
+    if (!email) { results.push({project: name, added: 0, note: 'no git user.email set in this repo'}); continue; }
+    let added = 0;
+    for (const [day, count] of days) {
+      if (addLog(db, {kind: 'worked', project: name, day, text: `${count} ${count === 1 ? 'commit' : 'commits'}`, source: 'git-backfill'}, {now})) added++;
+    }
+    results.push({project: name, commitDays: days.size, added});
+  }
+  return results;
 }
 
 // Throws for a session in a personal repo, or a project name Axiom maps to a non-work repo.
