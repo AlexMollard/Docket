@@ -22,26 +22,59 @@ export function period(scale, today, offset = 0) {
   return {scale, from: dayKey(first), to: dayKey(last), label: first.getFullYear() === t.getFullYear() ? month : `${month} ${first.getFullYear()}`};
 }
 
+// Hours shown to the half hour; any activity shows as at least half an hour.
+export const fmtHours = h => `${Math.max(0.5, Math.round(h * 2) / 2)}h`;
+// Shade steps for a day's hours: 1 light to 4 heavy; a worked day with no recorded times is the lightest.
+export const hoursLevel = h => (h >= 6 ? 4 : h >= 3.5 ? 3 : h >= 1.5 ? 2 : 1);
+
+function cellTitle({hours, commits, prompts, done}) {
+  const parts = [];
+  if (hours > 0) parts.push(`About ${fmtHours(hours)}: ${commits} ${commits === 1 ? 'commit' : 'commits'}, ${prompts} Claude ${prompts === 1 ? 'prompt' : 'prompts'}`);
+  else parts.push('Worked on, no activity times recorded');
+  if (done.length) parts.push(`Finished: ${done.join('; ')}`);
+  return parts.join('\n');
+}
+
 // Weekdays always get a column; a weekend day only when something was logged on it.
-export function timeline(log, p, today) {
-  const active = new Set(log.map(l => l.day));
+// hours: rows of {day, project, hours, commits, prompts} from the server.
+export function timeline(log, p, today, hours = []) {
+  const active = new Set([...log.map(l => l.day), ...hours.map(h => h.day)]);
   const days = [];
   for (let d = p.from; d <= p.to; d = addDays(d, 1)) if (!isWeekend(d) || active.has(d)) days.push(d);
   const lanes = new Map();
+  const laneOf = project => {
+    if (!lanes.has(project)) lanes.set(project, {project, worked: new Set(), done: new Map(), hours: new Map(), total: 0, weight: 0});
+    return lanes.get(project);
+  };
   for (const l of log) {
     if (l.kind !== 'worked' && l.kind !== 'done') continue;
-    if (!lanes.has(l.project)) lanes.set(l.project, {project: l.project, worked: new Set(), done: new Map(), weight: 0});
-    const lane = lanes.get(l.project);
+    const lane = laneOf(l.project);
     lane.worked.add(l.day);
     lane.weight++;
     if (l.kind === 'done') lane.done.set(l.day, [...(lane.done.get(l.day) || []), l.text]);
   }
+  for (const h of hours) {
+    const lane = laneOf(h.project);
+    lane.worked.add(h.day);
+    lane.hours.set(h.day, h);
+    lane.total += h.hours;
+  }
   return {
     days: days.map(d => ({day: d, label: p.scale === 'week' ? fmtDay(d).slice(0, -4) : String(parseDay(d).getDate()), today: d === today, future: d > today})),
     switches: days.map(d => log.filter(l => l.kind === 'switch' && l.day === d).map(l => l.text + (l.asked_by ? `, asked by ${l.asked_by}` : '')).join('; ')),
-    lanes: [...lanes.values()].sort((a, b) => b.weight - a.weight || a.project.localeCompare(b.project)).map(lane => ({
+    lanes: [...lanes.values()].sort((a, b) => b.total - a.total || b.weight - a.weight || a.project.localeCompare(b.project)).map(lane => ({
       project: lane.project,
-      cells: days.map(d => ({worked: lane.worked.has(d), done: lane.done.get(d) || [], future: d > today})),
+      cells: days.map(d => {
+        const h = lane.hours.get(d) || {hours: 0, commits: 0, prompts: 0};
+        const done = lane.done.get(d) || [];
+        const worked = lane.worked.has(d);
+        return {
+          worked, done, future: d > today, hours: h.hours,
+          level: worked ? hoursLevel(h.hours) : 0,
+          label: h.hours > 0 ? fmtHours(h.hours) : '',
+          title: worked ? cellTitle({...h, done}) : '',
+        };
+      }),
     })),
   };
 }

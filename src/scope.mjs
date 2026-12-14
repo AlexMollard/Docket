@@ -1,11 +1,12 @@
 // Keeps Docket to work projects. A repo counts as work only when a git remote matches one of the
 // workRemotes patterns in the user's config.json (next to the database, never in this repo).
 import {execFileSync} from 'node:child_process';
-import {existsSync, readFileSync} from 'node:fs';
+import {createReadStream, existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
-import {addLog, checkDay, defaultDbPath, localDay} from './store.mjs';
+import {addLog, addMoment, checkDay, defaultDbPath, localDay} from './store.mjs';
 
 export const configFile = () => process.env.DOCKET_CONFIG || path.join(path.dirname(defaultDbPath()), 'config.json');
 
@@ -68,11 +69,11 @@ export async function workProjects(options) {
   return (await workRepos(options)).map(repo => repo.name);
 }
 
-// Days with commits by each repo's configured author (user.email) between since and until, inclusive.
-// Clones and forks share commits, so each commit counts once however many repos hold it.
-export function commitDays(dirs, since, until) {
-  const seen = new Set();
-  const days = new Map();
+// Your commits (each repo's user.email) authored between since and until, inclusive, by local day.
+// Rebases, cherry-picks and forks copy a commit under a new hash but keep its author time and subject,
+// so that pair identifies a change once however many repos and branches hold it.
+export function commits(dirs, since, until) {
+  const seen = new Map();
   let authored = false;
   for (const dir of dirs) {
     const git = args => execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 120000, maxBuffer: 64 * 1024 * 1024});
@@ -81,25 +82,36 @@ export function commitDays(dirs, since, until) {
     authored = true;
     // No --since: git stops walking at the first older commit, which drops days from rebased or cherry-picked history.
     const author = `<${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`;
-    for (const line of git(['log', '--all', `--author=${author}`, '--format=%H %ad', '--date=short']).split('\n')) {
-      const [hash, day] = line.split(' ');
-      if (!day || day < since || day > until || seen.has(hash)) continue;
-      seen.add(hash);
-      days.set(day, (days.get(day) || 0) + 1);
+    for (const line of git(['log', '--all', `--author=${author}`, '--format=%at%x1f%s']).split('\n')) {
+      const [epoch, subject = ''] = line.split('\x1f');
+      if (!epoch) continue;
+      const at = new Date(Number(epoch) * 1000);
+      const day = localDay(at);
+      const key = `${epoch} ${subject}`;
+      if (day >= since && day <= until && !seen.has(key)) seen.set(key, {key, at, day});
     }
   }
-  return {authored, days};
+  return {authored, list: [...seen.values()]};
 }
 
-// Logs a "worked" day for each day with your commits in each work project; days already logged are kept as they are.
+// Records your commits as moments, and logs a "worked" day for each day with commits; days already logged are kept.
 export async function backfillFromGit(db, {since, until = localDay(), repos, now = new Date()} = {}) {
   checkDay(since, now);
   checkDay(until, now);
   if (since > until) throw new Error('since must be on or before until.');
   const results = [];
   for (const {name, dirs} of repos ?? await workRepos()) {
-    const {authored, days} = commitDays(dirs, since, until);
+    const {authored, list} = commits(dirs, since, until);
     if (!authored) { results.push({project: name, added: 0, note: 'no git user.email set in its repos'}); continue; }
+    const days = new Map();
+    db.exec('BEGIN');
+    try {
+      for (const c of list) {
+        addMoment(db, {kind: 'commit', project: name, at: c.at, ref: c.key});
+        days.set(c.day, (days.get(c.day) || 0) + 1);
+      }
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
     let added = 0;
     for (const [day, count] of days) {
       if (addLog(db, {kind: 'worked', project: name, day, text: `${count} ${count === 1 ? 'commit' : 'commits'}`, source: 'git-backfill'}, {now})) added++;
@@ -107,6 +119,101 @@ export async function backfillFromGit(db, {since, until = localDay(), repos, now
     results.push({project: name, commitDays: days.size, added});
   }
   return results;
+}
+
+export const transcriptsDir = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+
+const TAIL_BYTES = 2 * 1024 * 1024;
+
+// A prompt is something Alex typed: a top-level user message that is not a tool result or injected context.
+const isPrompt = entry => {
+  if (entry.type !== 'user' || entry.isMeta || entry.isSidechain) return false;
+  const content = entry.message?.content;
+  if (typeof content === 'string') return true;
+  return Array.isArray(content) && content.some(part => part.type === 'text') && !content.some(part => part.type === 'tool_result');
+};
+
+// Records the prompts Alex typed in one Claude Code transcript (JSON lines). Claude's own messages are not his time
+// and are skipped. Each message carries its folder, so it is credited to that folder's work project; other folders
+// are skipped. With resume, reading starts where the last read stopped. Returns the project days it touched.
+export async function ingestTranscript(db, file, {projectFor, since = '0000-00-00', resume = false}) {
+  let size;
+  try { size = statSync(file).size; } catch { return new Set(); }
+  const saved = resume ? db.prepare('SELECT offset FROM ingested WHERE path = ?').get(file)?.offset : undefined;
+  let start = saved !== undefined && saved <= size ? saved : 0;
+  // The hook has seconds to run: a long session it has never seen is read from its tail, and backfill covers the rest.
+  const tail = resume && saved === undefined && size > TAIL_BYTES;
+  if (tail) start = size - TAIL_BYTES;
+  const touched = new Set();
+  if (start >= size) return touched;
+  let offset = start;
+  let skip = tail;
+  const pending = [];
+  const lines = createInterface({input: createReadStream(file, {start}), crlfDelay: Infinity});
+  for await (const line of lines) {
+    // Only complete lines count: a line still being written has no newline yet and is read next time.
+    if (offset + Buffer.byteLength(line) + 1 > size) break;
+    offset += Buffer.byteLength(line) + 1;
+    if (skip) { skip = false; continue; }
+    if (!line.slice(0, 400).includes('"type":"user"')) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (!entry.timestamp || !entry.cwd || !entry.uuid || !isPrompt(entry)) continue;
+    const at = new Date(entry.timestamp);
+    if (Number.isNaN(at.getTime()) || localDay(at) < since) continue;
+    const project = await projectFor(entry.cwd);
+    if (!project) continue;
+    pending.push([project, at, entry]);
+  }
+  db.exec('BEGIN');
+  try {
+    for (const [project, at, entry] of pending) {
+      addMoment(db, {kind: 'prompt', project, at, ref: entry.uuid});
+      touched.add(`${localDay(at)}\u0000${project}`);
+    }
+    // Only the hook resumes, and only for a work session, so personal transcript paths are never stored.
+    if (resume) db.prepare('INSERT INTO ingested (path, offset) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET offset = excluded.offset').run(file, offset);
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  return touched;
+}
+
+// Work project for a folder, cached: a backfill asks about the same few folders thousands of times.
+export async function projectResolver({patterns = workPatterns(), locate} = {}) {
+  const find = locate === undefined ? await axiomLocate() : locate;
+  const cache = new Map();
+  return async cwd => {
+    if (!cache.has(cwd)) cache.set(cwd, await workProjectFor(cwd, {patterns, locate: find}));
+    return cache.get(cwd);
+  };
+}
+
+// Records prompts from every transcript changed since `since`, and logs a "worked" day for each project day.
+export async function backfillTranscripts(db, {since, dir = transcriptsDir(), projectFor, now = new Date()} = {}) {
+  checkDay(since, now);
+  const resolve = projectFor ?? await projectResolver();
+  const sinceTime = new Date(`${since}T00:00:00`).getTime();
+  const files = [];
+  const walk = d => {
+    let entries;
+    try { entries = readdirSync(d, {withFileTypes: true}); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.jsonl') && statSync(p).mtimeMs >= sinceTime) files.push(p);
+    }
+  };
+  walk(dir);
+  const touched = new Set();
+  for (const file of files) for (const key of await ingestTranscript(db, file, {projectFor: resolve, since})) touched.add(key);
+  const days = new Map();
+  let added = 0;
+  for (const key of touched) {
+    const [day, project] = key.split('\u0000');
+    days.set(project, (days.get(project) || 0) + 1);
+    if (day <= localDay(now) && addLog(db, {kind: 'worked', project, day, text: 'Agent sessions', source: 'transcripts'}, {now})) added++;
+  }
+  return {files: files.length, projectDays: Object.fromEntries(days), worked_added: added};
 }
 
 // The Axiom project to credit for a session in cwd, or null when it isn't work.

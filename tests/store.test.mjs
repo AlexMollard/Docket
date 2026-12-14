@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {addLog, listTasks, logBetween, openStore, recentLog, removeLog, report, stats, updateLog, upsertTask} from '../src/store.mjs';
+import {addLog, addMoment, estimateHours, hoursBetween, listTasks, logBetween, openStore, recentLog, removeLog, report, stats, updateLog, upsertTask} from '../src/store.mjs';
 
 const now = new Date('2026-12-15T10:00:00');
 
@@ -47,6 +47,39 @@ test('backfills past days, edits and removes entries, refuses future days', () =
   assert.equal(removeLog(db, entry.id).text, 'older fix');
   assert.throws(() => removeLog(db, entry.id), /No activity entry/);
   assert.deepEqual(logBetween(db, '2026-12-01', '2026-12-31', 'p').map(l => l.day), ['2026-12-02', '2026-12-03']);
+});
+
+test('estimates hours from moments that join into sessions', () => {
+  assert.equal(estimateHours([]), 0);
+  assert.equal(estimateHours([600]), 0.25, 'a lone moment is a quarter hour');
+  // 9:05 stands alone (35 min to the next), 9:40 to 12:30 joins in steps of 30 min or less, 16:00 stands alone.
+  const day = [545, 580, 600, 630, 660, 690, 720, 750, 960];
+  assert.equal(estimateHours(day), (15 + (170 + 15) + 15) / 60);
+  assert.equal(estimateHours([600, 600, 620]), (20 + 15) / 60, 'duplicates count once');
+  const db = openStore(':memory:');
+  const at = (h, m) => new Date(2026, 11, 14, h, m);
+  addMoment(db, {kind: 'prompt', project: 'P', at: at(10, 0), ref: 'u1'});
+  addMoment(db, {kind: 'prompt', project: 'P', at: at(10, 0), ref: 'u1'});
+  addMoment(db, {kind: 'prompt', project: 'P', at: at(10, 20), ref: 'u2'});
+  addMoment(db, {kind: 'commit', project: 'P', at: at(10, 25), ref: 'c1'});
+  addMoment(db, {kind: 'commit', project: 'P', at: at(10, 25), ref: 'c1'});
+  addMoment(db, {kind: 'prompt', project: 'Q', at: at(23, 30), ref: 'u3'});
+  const hours = hoursBetween(db, '2026-12-14', '2026-12-14').map(h => ({...h, hours: +h.hours.toFixed(4)}));
+  assert.deepEqual(hours, [
+    {day: '2026-12-14', project: 'P', commits: 1, prompts: 2, hours: +((25 + 15) / 60).toFixed(4)},
+    {day: '2026-12-14', project: 'Q', commits: 0, prompts: 1, hours: 0.25},
+  ]);
+});
+
+test('time spent on two projects at once is split between them', () => {
+  const db = openStore(':memory:');
+  const at = (h, m) => new Date(2026, 11, 14, h, m);
+  // P runs 9:00 to 11:15; Q runs 10:00 to 10:45, in parallel with P.
+  for (let m = 0; m <= 120; m += 20) addMoment(db, {kind: 'prompt', project: 'P', at: at(9, m), ref: `p${m}`});
+  for (let m = 0; m <= 30; m += 15) addMoment(db, {kind: 'prompt', project: 'Q', at: at(10, m), ref: `q${m}`});
+  const hours = Object.fromEntries(hoursBetween(db, '2026-12-14', '2026-12-14').map(h => [h.project, +h.hours.toFixed(4)]));
+  // The 45 shared minutes go half to each; the day adds up to its 2h15m.
+  assert.deepEqual(hours, {P: +((135 - 22.5) / 60).toFixed(4), Q: +(22.5 / 60).toFixed(4)});
 });
 
 test('a task finished on a past day is logged on that day', () => {

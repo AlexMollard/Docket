@@ -3,7 +3,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
 import {pathToFileURL} from 'node:url';
 import {addLog, getLog, getTask, listTasks, localDay, logBetween, LOG_KINDS, openStore, projects, removeLog, report, stats, STATUSES, updateLog, upsertTask} from './store.mjs';
-import {assertWork, backfillFromGit, workProjects} from './scope.mjs';
+import {assertWork, backfillFromGit, backfillTranscripts, workProjects} from './scope.mjs';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.');
 const text = s => ({content: [{type: 'text', text: typeof s === 'string' ? s : JSON.stringify(s, null, 1)}]});
@@ -62,9 +62,9 @@ export function createServer(db, {checkWork = assertWork, listWork = workProject
     from: date.optional(), to: date.optional(), project: z.string().optional(),
   }, ({from, to = localDay(), project}) => logBetween(db, from ?? localDay(new Date(Date.now() - 13 * 86400000)), to, project));
 
-  tool('backfill', 'Fill in past "worked" days from Alex\'s own git commits in every work repo Axiom knows, from since to until (default today). Days already logged are left alone, so it is safe to run again.', {
+  tool('backfill', 'Fill in past activity from since to until (default today): Alex\'s own git commits in every work repo Axiom knows, and agent activity from Claude Code transcripts in work folders. Both feed the estimated hours per project per day. Entries already recorded are kept, so it is safe to run again.', {
     since: date, until: date.optional(),
-  }, ({since, until}) => backfillFromGit(db, {since, until}));
+  }, async ({since, until}) => ({commits: await backfillFromGit(db, {since, until}), transcripts: await backfillTranscripts(db, {since})}));
 
   tool('report', 'Facts for a status report to Alex\'s boss: per project, open tasks with dates and what was done in the window, plus switches. Rewrite it as a short readable summary.', {
     days: z.number().int().min(1).max(90).optional(),

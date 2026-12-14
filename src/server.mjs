@@ -1,9 +1,10 @@
 // Read-only UI backend: agents write through MCP, this only serves state and the built UI.
 import http from 'node:http';
+import {execFile} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {logBetween, openStore, state} from './store.mjs';
+import {hoursBetween, localDay, logBetween, openStore, state} from './store.mjs';
 import {workProjects} from './scope.mjs';
 
 const PORT = Number(process.env.DOCKET_PORT || 4777);
@@ -25,11 +26,12 @@ http.createServer(async (req, res) => {
     res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify({...state(db), workProjects: await workNames()}));
     return;
   }
-  if (url.pathname === '/api/log') {
+  if (url.pathname === '/api/log' || url.pathname === '/api/hours') {
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');
     const day = /^\d{4}-\d{2}-\d{2}$/;
     if (!day.test(from || '') || !day.test(to || '')) { res.writeHead(400).end('from and to must be YYYY-MM-DD'); return; }
-    res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(logBetween(db, from, to)));
+    const body = url.pathname === '/api/log' ? logBetween(db, from, to) : hoursBetween(db, from, to);
+    res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(body));
     return;
   }
   const file = path.normalize(path.join(dist, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
@@ -39,3 +41,13 @@ http.createServer(async (req, res) => {
   catch { res.writeHead(404).end('Not found. Run npm run build for the UI.'); return; }
   res.writeHead(200, {'content-type': types[path.extname(file)] || 'application/octet-stream'}).end(body);
 }).listen(PORT, '127.0.0.1', () => console.log(`Docket on http://127.0.0.1:${PORT}`));
+
+// Commits made outside agent sessions only show up through backfill, so read the last two days of commits now and
+// every 15 minutes. It runs git in every work repo, so it runs in its own process to keep the UI responsive.
+const refresh = () => {
+  const since = localDay(new Date(Date.now() - 86400000));
+  execFile(process.execPath, ['--no-warnings', path.join(path.dirname(fileURLToPath(import.meta.url)), 'backfill.mjs'), since, '--commits'],
+    {timeout: 600000, windowsHide: true}, error => { if (error) console.error(`Backfill failed: ${error.message}`); });
+};
+refresh();
+setInterval(refresh, 15 * 60000).unref();

@@ -9,8 +9,9 @@ export default function Report({state}) {
   const [copied, setCopied] = useState(false);
   const p = period(scale, state.today, offset);
   const {data: log} = usePoll(`/api/log?from=${p.from}&to=${p.to}`);
-  if (!log) return null;
-  const t = timeline(log, p, state.today);
+  const {data: hours} = usePoll(`/api/hours?from=${p.from}&to=${p.to}`);
+  if (!log || !hours) return null;
+  const t = timeline(log, p, state.today, hours);
   const summary = periodSummary(log);
   const order = t.lanes.map(l => l.project);
   const rankOf = n => (order.indexOf(n.project) + 1) || order.length + 1;
@@ -53,14 +54,15 @@ export default function Report({state}) {
             <div className="tl-row" style={cols} key={lane.project}>
               <span className="lane-name" title={lane.project}>{lane.project}</span>
               {lane.cells.map((c, i) => (
-                <span key={t.days[i].day} className={`cell${c.worked ? ' worked' : ''}${c.future ? ' future' : ''}`} title={c.done.join('\n') || undefined}>
+                <span key={t.days[i].day} className={`cell${c.level ? ` l${c.level}` : ''}${c.future && !c.worked ? ' future' : ''}`} title={c.title || undefined}>
+                  {c.label && <span className="hours">{c.label}</span>}
                   {c.done.length > 0 && <span className="dot" />}
                 </span>
               ))}
             </div>
           ))}
           <div className="legend">
-            <span><span className="key worked" />Worked on</span>
+            <span>Less<span className="ramp" aria-hidden="true"><span className="key l1" /><span className="key l2" /><span className="key l3" /><span className="key l4" /></span>More hours: estimated from your commits and Claude turns</span>
             <span><span className="dot" />Something finished</span>
             <span><Shuffle size={14} className="warn" aria-hidden="true" />Moved onto other work</span>
           </div>

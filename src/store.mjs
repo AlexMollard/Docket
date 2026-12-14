@@ -45,8 +45,69 @@ export function openStore(file = defaultDbPath()) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS log_worked_once_a_day ON log(day, project) WHERE kind = 'worked';
     CREATE INDEX IF NOT EXISTS log_day ON log(day);
+    -- Timestamped things Alex did, for estimating hours: a commit, or a prompt typed to Claude.
+    -- ref makes recording idempotent: the commit key or the transcript message id.
+    CREATE TABLE IF NOT EXISTS moments (
+      kind TEXT NOT NULL CHECK (kind IN ('commit','prompt')),
+      project TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      day TEXT NOT NULL,
+      minute INTEGER NOT NULL,
+      PRIMARY KEY (kind, project, ref)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS moments_day ON moments(day, project);
+    -- How far each Claude transcript has been read, so the hook only reads what is new.
+    CREATE TABLE IF NOT EXISTS ingested (path TEXT PRIMARY KEY, offset INTEGER NOT NULL);
   `);
   return db;
+}
+
+// Records one moment at its local day and minute.
+export function addMoment(db, {kind, project, at, ref}) {
+  db.prepare('INSERT OR IGNORE INTO moments (kind, project, ref, day, minute) VALUES (?, ?, ?, ?, ?)')
+    .run(kind, project, ref, localDay(at), at.getHours() * 60 + at.getMinutes());
+}
+
+// Work sessions: moments up to GAP minutes apart join into one session, which runs from its first moment to SOLO
+// minutes after its last, so a lone commit is a quarter hour. The same idea as WakaTime's timeout and git-hours.
+const GAP = 30, SOLO = 15;
+export function sessions(minutes) {
+  const sorted = [...new Set(minutes)].sort((a, b) => a - b);
+  const out = [];
+  for (const m of sorted) {
+    const last = out[out.length - 1];
+    if (last && m - (last[1] - SOLO) <= GAP) last[1] = m + SOLO;
+    else out.push([m, m + SOLO]);
+  }
+  return out;
+}
+
+export const estimateHours = minutes => sessions(minutes).reduce((sum, [a, b]) => sum + b - a, 0) / 60;
+
+// Estimated hours, commits and prompts per project per day. Time when several projects have a session at once
+// (parallel Claude sessions) is split evenly between them, so a day's projects never add up to more than the day.
+export function hoursBetween(db, from, to) {
+  const rows = db.prepare('SELECT day, project, kind, minute FROM moments WHERE day BETWEEN ? AND ? ORDER BY day, project').all(from, to);
+  const days = new Map();
+  for (const r of rows) {
+    if (!days.has(r.day)) days.set(r.day, new Map());
+    const projects = days.get(r.day);
+    if (!projects.has(r.project)) projects.set(r.project, {day: r.day, project: r.project, minutes: [], commits: 0, prompts: 0, hours: 0});
+    const entry = projects.get(r.project);
+    entry.minutes.push(r.minute);
+    if (r.kind === 'commit') entry.commits++;
+    if (r.kind === 'prompt') entry.prompts++;
+  }
+  const out = [];
+  for (const projects of days.values()) {
+    const cover = new Map();
+    for (const entry of projects.values()) {
+      for (const [a, b] of sessions(entry.minutes)) for (let m = a; m < b; m++) cover.set(m, [...(cover.get(m) || []), entry]);
+    }
+    for (const sharing of cover.values()) for (const entry of sharing) entry.hours += 1 / sharing.length;
+    for (const {minutes, ...entry} of projects.values()) out.push({...entry, hours: entry.hours / 60});
+  }
+  return out;
 }
 
 // Local calendar day, so "today" matches the wall clock rather than UTC.

@@ -14,18 +14,27 @@ write status reports. You read it; you don't edit it.
   - `log`: add an entry (done, worked, switch or note), on any past `day`; or, with an
     `id`, correct an entry or `remove` it
   - `activity`: logged entries with their ids, for checking and correcting
-  - `backfill`: log "worked" days from your own commits (the repo's `user.email`) in every
-    work repo. Days already logged are kept, so running it again is safe.
+  - `backfill`: record your own commits (the repo's `user.email`) in every work repo, and
+    agent activity from Claude Code transcripts in work folders, and log a "worked" day for
+    each. Anything already recorded is kept, so running it again is safe. The same runs from
+    the command line: `node src/backfill.mjs 2026-11-01`.
   - `report`: facts for a status report
 
   Days in the future are refused.
 - **Ranking**: work you can act on comes before waiting work. Then the earlier of the
   asked-for `due` date and the agent's own `agent_when` estimate. Then who asked
   (boss, then team, then you).
-- **Activity hook** (`src/hook.mjs`): a Claude Code `Stop` hook. It records "worked on
-  <project>" once a day per project, using [Axiom](https://github.com/AlexMollard/Axiom)'s
-  repo-to-project map. Folders that Axiom doesn't know are ignored. Set `AXIOM_HOME` if
-  Axiom isn't at `~/Axiom`.
+- **Activity hook** (`src/hook.mjs`): a Claude Code `Stop` hook, run after every turn. It
+  records "worked on <project>" once a day per project, using
+  [Axiom](https://github.com/AlexMollard/Axiom)'s repo-to-project map, and reads the new part
+  of the session's transcript for activity times. Folders that Axiom doesn't know are
+  ignored. Set `AXIOM_HOME` if Axiom isn't at `~/Axiom`.
+- **Estimated hours**: each commit, and each minute with Claude activity, is a moment.
+  Moments up to 30 minutes apart join into a session, which counts its span plus 15 minutes,
+  so a lone commit is a quarter hour. This is the approach of WakaTime and git-hours. Time
+  that leaves no commit or Claude activity, such as editor-only work, isn't seen. A commit
+  copied by a rebase, cherry-pick or fork keeps its author time and subject, so it counts
+  once.
 - **Work only** (`src/scope.mjs`): a repo counts as work only when a git remote matches a
   `workRemotes` regex in `config.json`, next to the database. Set `DOCKET_CONFIG` to use
   another file.
@@ -33,7 +42,6 @@ write status reports. You read it; you don't edit it.
     (`F:/game/game`). Any other repo in a workspace belongs in Axiom as an additional root.
   - The hook skips any repo that isn't work. A session in a project folder that isn't a repo
     itself is credited when that project has a work repo.
-  - Backfill counts each commit once, even when several clones or forks hold it.
   - The MCP server refuses writes from a session in a non-work repo, and refuses project
     names that Axiom maps to one.
   - With no config, nothing counts as work.
@@ -42,11 +50,13 @@ write status reports. You read it; you don't edit it.
   {"workRemotes": ["^git@git\\.example\\.com:YourStudio/"]}
   ```
 - **UI backend** (`src/server.mjs`): read-only, on `127.0.0.1:4777`. It serves
-  `/api/state`, `/api/log?from=&to=` and the built UI.
+  `/api/state`, `/api/log?from=&to=`, `/api/hours?from=&to=` and the built UI. Every 15
+  minutes it reads the last two days of commits, to catch commits made outside Claude.
 - **UI** (`client/`, React 19 + Vite): two screens.
   - **Working on**: the task to do now, the queue behind it, blocked work, and a journal
     of this week.
-  - **Status report**: a week or month timeline per project, with a summary you can copy.
+  - **Status report**: a week or month timeline per project, each day shaded and labelled
+    with its estimated hours, and a summary you can copy.
 - **Desktop window** (`src-tauri/`, Tauri 2): opens the UI in a native window. It
   starts the server if one isn't already running, and stops it on exit.
 
