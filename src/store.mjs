@@ -1,0 +1,167 @@
+import {DatabaseSync} from 'node:sqlite';
+import {mkdirSync} from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+// User data lives outside the repo so task names and ticket refs never get committed.
+export const defaultDbPath = () => process.env.DOCKET_DB
+  || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'Docket', 'docket.db');
+
+export const STATUSES = ['todo', 'doing', 'waiting', 'done', 'dropped'];
+export const LOG_KINDS = ['done', 'worked', 'switch', 'note'];
+const OPEN = "status IN ('todo','doing','waiting')";
+
+export function openStore(file = defaultDbPath()) {
+  if (file !== ':memory:') mkdirSync(path.dirname(file), {recursive: true});
+  const db = new DatabaseSync(file);
+  // The MCP server, the hook and the UI server are separate processes on one file.
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS tasks (
+      id INTEGER PRIMARY KEY,
+      project TEXT NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','doing','waiting','done','dropped')),
+      asked_by TEXT,
+      ref TEXT,
+      due TEXT,
+      agent_when TEXT,
+      agent_why TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      done_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS log (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL,
+      day TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('done','worked','switch','note')),
+      project TEXT NOT NULL,
+      task_id INTEGER REFERENCES tasks(id),
+      text TEXT NOT NULL,
+      asked_by TEXT,
+      source TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS log_worked_once_a_day ON log(day, project) WHERE kind = 'worked';
+    CREATE INDEX IF NOT EXISTS log_day ON log(day);
+  `);
+  return db;
+}
+
+// Local calendar day, so "today" matches the wall clock rather than UTC.
+export const localDay = (date = new Date()) => {
+  const p = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+};
+
+const askerWeight = who => {
+  const w = (who || '').toLowerCase();
+  if (/boss|manager|lead|director|producer/.test(w)) return 0;
+  if (!w || /^(me|you|self|alex)$/.test(w)) return 2;
+  return 1;
+};
+
+// Earliest of the asked-for date and the agent's date, then who asked; waiting work sinks below workable work.
+export function rank(tasks) {
+  const key = t => [t.due, t.agent_when].filter(Boolean).sort()[0] || '9999-12-31';
+  return [...tasks].sort((a, b) =>
+    (a.status === 'waiting') - (b.status === 'waiting')
+    || key(a).localeCompare(key(b))
+    || askerWeight(a.asked_by) - askerWeight(b.asked_by)
+    || a.id - b.id);
+}
+
+export function listTasks(db, {project, includeClosed = false} = {}) {
+  const where = [includeClosed ? '1=1' : OPEN];
+  const args = [];
+  if (project) { where.push('project = ? COLLATE NOCASE'); args.push(project); }
+  return rank(db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')}`).all(...args));
+}
+
+export function getTask(db, id) {
+  return db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+}
+
+const FIELDS = ['project', 'title', 'status', 'asked_by', 'ref', 'due', 'agent_when', 'agent_why'];
+
+export function upsertTask(db, input, {now = new Date(), source} = {}) {
+  const at = now.toISOString();
+  let task;
+  if (input.id != null) {
+    const before = getTask(db, input.id);
+    if (!before) throw new Error(`No task with id ${input.id}.`);
+    const changes = FIELDS.filter(f => input[f] !== undefined);
+    if (changes.length) {
+      const closing = input.status && ['done', 'dropped'].includes(input.status) && !['done', 'dropped'].includes(before.status);
+      const reopening = input.status && !['done', 'dropped'].includes(input.status);
+      db.prepare(`UPDATE tasks SET ${changes.map(f => `${f} = ?`).join(', ')}, updated_at = ?, done_at = ? WHERE id = ?`)
+        .run(...changes.map(f => input[f] ?? null), at, closing ? at : reopening ? null : before.done_at, input.id);
+    }
+    task = getTask(db, input.id);
+    if (input.status === 'done' && before.status !== 'done') addLog(db, {kind: 'done', project: task.project, task_id: task.id, text: input.done_note || task.title, source}, {now});
+  } else {
+    if (!input.project || !input.title) throw new Error('A new task needs project and title.');
+    const {lastInsertRowid} = db.prepare(`INSERT INTO tasks (${FIELDS.join(', ')}, created_at, updated_at, done_at) VALUES (${FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`)
+      .run(...FIELDS.map(f => f === 'status' ? (input.status || 'todo') : (input[f] ?? null)), at, at, input.status === 'done' ? at : null);
+    task = getTask(db, Number(lastInsertRowid));
+  }
+  return task;
+}
+
+export function addLog(db, {kind, project, text, task_id = null, asked_by = null, source = null, day}, {now = new Date()} = {}) {
+  if (!LOG_KINDS.includes(kind)) throw new Error(`kind must be one of ${LOG_KINDS.join(', ')}.`);
+  if (!project || !text) throw new Error('A log entry needs project and text.');
+  if (task_id != null && !getTask(db, task_id)) throw new Error(`No task with id ${task_id}.`);
+  const sql = `INSERT ${kind === 'worked' ? 'OR IGNORE ' : ''}INTO log (at, day, kind, project, task_id, text, asked_by, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+  const {changes} = db.prepare(sql).run(now.toISOString(), day || localDay(now), kind, project, task_id, text, asked_by, source);
+  return changes > 0;
+}
+
+export function recentLog(db, {days = 14, now = new Date()} = {}) {
+  const since = localDay(new Date(now.getTime() - (days - 1) * 86400000));
+  return db.prepare('SELECT * FROM log WHERE day >= ? ORDER BY day DESC, at DESC, id DESC').all(since);
+}
+
+export function projects(db) {
+  return db.prepare('SELECT project FROM tasks UNION SELECT project FROM log ORDER BY 1 COLLATE NOCASE').all().map(r => r.project);
+}
+
+export function stats(db, {now = new Date()} = {}) {
+  const since = localDay(new Date(now.getTime() - 6 * 86400000));
+  const one = (sql, ...a) => Object.values(db.prepare(sql).get(...a))[0];
+  return {
+    open: one(`SELECT COUNT(*) FROM tasks WHERE ${OPEN}`),
+    doing: one("SELECT COUNT(*) FROM tasks WHERE status = 'doing'"),
+    switches7d: one("SELECT COUNT(*) FROM log WHERE kind = 'switch' AND day >= ?", since),
+    done7d: one("SELECT COUNT(*) FROM log WHERE kind = 'done' AND day >= ?", since),
+  };
+}
+
+export function state(db, {now = new Date()} = {}) {
+  return {tasks: listTasks(db), log: recentLog(db, {now}), stats: stats(db, {now}), projects: projects(db), today: localDay(now)};
+}
+
+// Plain-text facts for an agent to turn into the boss-facing summary.
+export function report(db, {days = 7, now = new Date()} = {}) {
+  const log = recentLog(db, {days, now});
+  const open = listTasks(db);
+  const names = [...new Set([...open.map(t => t.project), ...log.filter(l => l.kind !== 'worked').map(l => l.project)])];
+  const s = stats(db, {now});
+  const lines = [`Status report, last ${days} days (to ${localDay(now)})`, `Load: ${s.doing} in progress, ${s.open} open, ${s.switches7d} switches and ${s.done7d} done in the last 7 days.`, ''];
+  for (const name of names) {
+    lines.push(`## ${name}`);
+    for (const t of open.filter(t => t.project === name)) {
+      const when = [t.due && `wanted ${t.due}`, t.agent_when && `agent says ${t.agent_when}`].filter(Boolean).join(', ');
+      lines.push(`- [${t.status}] #${t.id} ${t.title}${t.ref ? ` (${t.ref})` : ''}${t.asked_by ? `, asked by ${t.asked_by}` : ''}${when ? `; ${when}` : ''}${t.agent_why ? `. ${t.agent_why}` : ''}`);
+    }
+    for (const l of log.filter(l => l.project === name && l.kind === 'done')) lines.push(`- done ${l.day}: ${l.text}`);
+    lines.push('');
+  }
+  const switches = log.filter(l => l.kind === 'switch');
+  if (switches.length) {
+    lines.push('## Switches');
+    for (const l of switches) lines.push(`- ${l.day}: ${l.text}${l.asked_by ? ` (asked by ${l.asked_by})` : ''}`);
+  }
+  return lines.join('\n').trim();
+}

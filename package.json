@@ -1,0 +1,20 @@
+{
+  "name": "docket",
+  "version": "0.1.0",
+  "description": "Agent-driven task and priority tracker with an MCP server",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings src/server.mjs",
+    "mcp": "node --no-warnings src/mcp.mjs",
+    "test": "node --no-warnings --test \"tests/*.test.mjs\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}
