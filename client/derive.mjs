@@ -1,0 +1,130 @@
+// Pure view logic for the UI. Days are local YYYY-MM-DD strings, as the store writes them.
+
+const pad = n => String(n).padStart(2, '0');
+export const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const parseDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+export const addDays = (s, n) => { const d = parseDay(s); d.setDate(d.getDate() + n); return dayKey(d); };
+export const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 86400000);
+export const mondayOf = s => addDays(s, -((parseDay(s).getDay() + 6) % 7));
+export const isWeekend = s => [0, 6].includes(parseDay(s).getDay());
+export const fmtDay = s => parseDay(s).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'}).replace(',', '');
+const fmtShort = s => parseDay(s).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+
+export function period(scale, today, offset = 0) {
+  if (scale === 'week') {
+    const from = addDays(mondayOf(today), 7 * offset);
+    return {scale, from, to: addDays(from, 6), label: `Week of ${fmtShort(from)}`};
+  }
+  const t = parseDay(today);
+  const first = new Date(t.getFullYear(), t.getMonth() + offset, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+  const month = first.toLocaleDateString('en-GB', {month: 'long'});
+  return {scale, from: dayKey(first), to: dayKey(last), label: first.getFullYear() === t.getFullYear() ? month : `${month} ${first.getFullYear()}`};
+}
+
+// Weekdays always get a column; a weekend day only when something was logged on it.
+export function timeline(log, p, today) {
+  const active = new Set(log.map(l => l.day));
+  const days = [];
+  for (let d = p.from; d <= p.to; d = addDays(d, 1)) if (!isWeekend(d) || active.has(d)) days.push(d);
+  const lanes = new Map();
+  for (const l of log) {
+    if (l.kind !== 'worked' && l.kind !== 'done') continue;
+    if (!lanes.has(l.project)) lanes.set(l.project, {project: l.project, worked: new Set(), done: new Map(), weight: 0});
+    const lane = lanes.get(l.project);
+    lane.worked.add(l.day);
+    lane.weight++;
+    if (l.kind === 'done') lane.done.set(l.day, [...(lane.done.get(l.day) || []), l.text]);
+  }
+  return {
+    days: days.map(d => ({day: d, label: p.scale === 'week' ? fmtDay(d).slice(0, -4) : String(parseDay(d).getDate()), today: d === today, future: d > today})),
+    switches: days.map(d => log.filter(l => l.kind === 'switch' && l.day === d).map(l => l.text + (l.asked_by ? `, asked by ${l.asked_by}` : '')).join('; ')),
+    lanes: [...lanes.values()].sort((a, b) => b.weight - a.weight || a.project.localeCompare(b.project)).map(lane => ({
+      project: lane.project,
+      cells: days.map(d => ({worked: lane.worked.has(d), done: lane.done.get(d) || [], future: d > today})),
+    })),
+  };
+}
+
+export function periodSummary(log) {
+  const touched = new Set(log.filter(l => l.kind === 'worked' || l.kind === 'done').map(l => l.project)).size;
+  const done = log.filter(l => l.kind === 'done').length;
+  const switches = log.filter(l => l.kind === 'switch').length;
+  return `${touched} ${touched === 1 ? 'project' : 'projects'} touched, ${done} ${done === 1 ? 'thing' : 'things'} finished, ${switches} ${switches === 1 ? 'switch' : 'switches'} onto other work.`;
+}
+
+const late = t => t.due && t.agent_when && t.agent_when > t.due;
+const whenOf = t => [t.due, t.agent_when].filter(Boolean).sort()[0];
+
+export function dueText(t, today) {
+  const when = whenOf(t);
+  if (!when) return 'No date';
+  const n = daysBetween(today, when);
+  const rel = n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 1 ? `in ${n} days` : `${-n} ${n === -1 ? 'day' : 'days'} overdue`;
+  return `${fmtDay(when)}, ${rel}`;
+}
+
+export function riskText(t) {
+  if (!late(t)) return '';
+  const n = daysBetween(t.due, t.agent_when);
+  return `Agent expects ${fmtDay(t.agent_when)}, ${n} ${n === 1 ? 'day' : 'days'} after the ask`;
+}
+
+// Tasks arrive ranked from the server with waiting work last.
+export function workingOn(tasks) {
+  const open = tasks.filter(t => t.status !== 'waiting');
+  return {now: open[0] || null, queue: open.slice(1), blocked: tasks.filter(t => t.status === 'waiting')};
+}
+
+export function weekJournal(log, today) {
+  const days = [];
+  for (let d = today; d >= mondayOf(today); d = addDays(d, -1)) {
+    const items = log.filter(l => l.day === d);
+    days.push({
+      day: d,
+      label: d === today ? 'Today' : fmtDay(d).slice(0, -4),
+      worked: [...new Set(items.filter(l => l.kind === 'worked' || l.kind === 'done').map(l => l.project))],
+      switches: items.filter(l => l.kind === 'switch').map(l => l.text + (l.asked_by ? `, asked by ${l.asked_by}` : '')),
+      done: items.filter(l => l.kind === 'done'),
+    });
+  }
+  return days;
+}
+
+export function projectStatus(open) {
+  if (!open.length) return {text: 'No open work', tone: 'muted'};
+  const risky = open.find(late);
+  if (risky) return {text: `At risk: ${fmtDay(risky.agent_when)}, asked for ${fmtDay(risky.due)}`, tone: 'warn'};
+  const blocked = open.find(t => t.status === 'waiting');
+  const doing = open.filter(t => t.status === 'doing');
+  if (!doing.length && blocked) return {text: 'Blocked', tone: 'warn'};
+  if (doing.length) {
+    const when = doing.map(whenOf).filter(Boolean).sort()[0];
+    return {text: when ? `On track, due ${fmtDay(when)}` : 'In progress', tone: 'normal'};
+  }
+  return {text: 'Not started', tone: 'muted'};
+}
+
+export function projectNotes(tasks, log, current) {
+  const names = [...new Set([...log.filter(l => l.kind !== 'switch').map(l => l.project), ...(current ? tasks.map(t => t.project) : [])])];
+  return names.map(project => {
+    const open = tasks.filter(t => t.project === project);
+    const done = log.filter(l => l.project === project && l.kind === 'done');
+    return {
+      project,
+      status: current ? projectStatus(open) : null,
+      done: done.map(l => `${l.text} (${fmtDay(l.day).slice(0, -4)})`),
+      open: current ? open.map(t => `${t.title}${t.status === 'waiting' && t.agent_why ? `, waiting: ${t.agent_why}` : ''}`) : [],
+    };
+  });
+}
+
+export function copyText(p, summary, notes) {
+  const lines = [`${p.label}: ${summary}`, ''];
+  for (const n of notes) {
+    lines.push(`${n.project}${n.status ? ` (${n.status.text})` : ''}`);
+    if (n.done.length) lines.push(`  Finished: ${n.done.join('; ')}`);
+    if (n.open.length) lines.push(`  Open: ${n.open.join('; ')}`);
+  }
+  return lines.join('\n');
+}

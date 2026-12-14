@@ -3,7 +3,7 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {openStore, state} from './store.mjs';
+import {logBetween, openStore, state} from './store.mjs';
 
 const PORT = Number(process.env.DOCKET_PORT || 4777);
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
@@ -15,6 +15,13 @@ http.createServer(async (req, res) => {
   if (req.method !== 'GET') { res.writeHead(405).end(); return; }
   if (url.pathname === '/api/state') {
     res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(state(db)));
+    return;
+  }
+  if (url.pathname === '/api/log') {
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    if (!day.test(from || '') || !day.test(to || '')) { res.writeHead(400).end('from and to must be YYYY-MM-DD'); return; }
+    res.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(logBetween(db, from, to)));
     return;
   }
   const file = path.normalize(path.join(dist, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));

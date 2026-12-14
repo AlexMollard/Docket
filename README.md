@@ -21,7 +21,13 @@ write status reports. You read it; you don't edit it.
   repo-to-project map. Folders that Axiom doesn't know are ignored. Set `AXIOM_HOME` if
   Axiom isn't at `~/Axiom`.
 - **UI backend** (`src/server.mjs`): read-only, on `127.0.0.1:4777`. It serves
-  `/api/state` and the built UI.
+  `/api/state`, `/api/log?from=&to=` and the built UI.
+- **UI** (`client/`, React 19 + Vite): two screens.
+  - **Working on**: the task to do now, the queue behind it, blocked work, and a journal
+    of this week.
+  - **Status report**: a week or month timeline per project, with a summary you can copy.
+- **Desktop window** (`src-tauri/`, Tauri 2): opens the UI in a native window. It
+  starts the server if one isn't already running, and stops it on exit.
 
 ## Setup
 
@@ -37,4 +43,13 @@ Then add the hook under `hooks.Stop` in `~/.claude/settings.json`:
 {"hooks": [{"type": "command", "command": "node --no-warnings ~/Docket/src/hook.mjs", "timeout": 10}]}
 ```
 
-Requires Node 22.13+.
+Build and open the desktop window:
+
+```powershell
+npm run desktop
+./src-tauri/target/release/docket.exe
+```
+
+Or run `npm run build`, then `npm start`, and open http://127.0.0.1:4777 in a browser.
+
+Requires Node 22.13+ and Rust, for the desktop window.

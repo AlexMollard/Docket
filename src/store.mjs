@@ -123,6 +123,10 @@ export function recentLog(db, {days = 14, now = new Date()} = {}) {
   return db.prepare('SELECT * FROM log WHERE day >= ? ORDER BY day DESC, at DESC, id DESC').all(since);
 }
 
+export function logBetween(db, from, to) {
+  return db.prepare('SELECT * FROM log WHERE day BETWEEN ? AND ? ORDER BY day, at, id').all(from, to);
+}
+
 export function projects(db) {
   return db.prepare('SELECT project FROM tasks UNION SELECT project FROM log ORDER BY 1 COLLATE NOCASE').all().map(r => r.project);
 }
