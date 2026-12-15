@@ -11,8 +11,10 @@ write status reports. You read it; you don't edit it.
 - **MCP server** (`src/mcp.mjs`), six tools:
   - `tasks`: open tasks, ranked
   - `task`: add or update a task; `done_day` records a task finished on an earlier day
-  - `log`: add an entry (done, worked, switch or note), on any past `day`; or, with an
-    `id`, correct an entry or `remove` it
+  - `log`: add an entry (done, worked, switch, note or time), on any past `day`; or, with
+    an `id`, correct an entry or `remove` it. A `time` entry carries `hours` you report for
+    work Docket can't see, such as meetings or editor time ("2h of Unreal testing on
+    Wednesday"); agents log only hours you give them.
   - `activity`: logged entries with their ids, for checking and correcting
   - `backfill`: record your own commits (the repo's `user.email`) in every work repo, and
     agent activity from Claude Code transcripts in work folders, and log a "worked" day for
@@ -35,7 +37,8 @@ write status reports. You read it; you don't edit it.
   so a lone commit is a quarter hour. This is the approach of WakaTime and git-hours. Time
   shared by projects with parallel sessions is split between them, so a day never adds up to
   more than it had. Time that leaves no commit or prompt, such as editor-only work or
-  meetings, isn't seen. A commit copied by a rebase, cherry-pick or fork keeps its author
+  meetings, isn't seen unless you report it as a `time` entry; reported hours add to the day
+  but are kept apart from the measured ones. A commit copied by a rebase, cherry-pick or fork keeps its author
   time and subject, so it counts once.
 - **Work only** (`src/scope.mjs`): a repo counts as work only when a git remote matches a
   `workRemotes` regex in `config.json`, next to the database. Set `DOCKET_CONFIG` to use
@@ -52,13 +55,15 @@ write status reports. You read it; you don't edit it.
   {"workRemotes": ["^git@git\\.example\\.com:YourStudio/"]}
   ```
 - **UI backend** (`src/server.mjs`): read-only, on `127.0.0.1:4777`. It serves
-  `/api/state`, `/api/log?from=&to=`, `/api/hours?from=&to=` and the built UI. Every 15
-  minutes it reads the last two days of commits, to catch commits made outside Claude.
+  `/api/state`, `/api/log?from=&to=`, `/api/hours?from=&to=` and the built UI. On start it
+  catches up commits from the last recorded day, then every 15 minutes reads the last two
+  days, to catch commits made outside Claude.
 - **UI** (`client/`, React 19 + Vite): two screens.
   - **Working on**: the task to do now, the queue behind it, blocked work, and a journal
     of this week.
   - **Status report**: a week or month timeline per project, each day shaded and labelled
-    with its estimated hours, and a summary you can copy.
+    with its hours, a daily total, a bar of the period's hours against a 38-hour week
+    (prorated over the work days so far, with no verdict), and a summary you can copy.
 - **Desktop window** (`src-tauri/`, Tauri 2): opens the UI in a native window. It
   starts the server if one isn't already running, and stops it on exit.
 

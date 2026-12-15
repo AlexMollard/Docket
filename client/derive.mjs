@@ -27,10 +27,11 @@ export const fmtHours = h => `${Math.max(0.5, Math.round(h * 2) / 2)}h`;
 // Shade steps for a day's hours: 1 light to 4 heavy; a worked day with no recorded times is the lightest.
 export const hoursLevel = h => (h >= 6 ? 4 : h >= 3.5 ? 3 : h >= 1.5 ? 2 : 1);
 
-function cellTitle({hours, commits, prompts, done}) {
+function cellTitle({hours, commits, prompts, reports = [], done}) {
   const parts = [];
-  if (hours > 0) parts.push(`About ${fmtHours(hours)}: ${commits} ${commits === 1 ? 'commit' : 'commits'}, ${prompts} Claude ${prompts === 1 ? 'prompt' : 'prompts'}`);
-  else parts.push('Worked on, no activity times recorded');
+  if (hours > 0) parts.push(`About ${fmtHours(hours)} seen: ${commits} ${commits === 1 ? 'commit' : 'commits'}, ${prompts} Claude ${prompts === 1 ? 'prompt' : 'prompts'}`);
+  for (const r of reports) parts.push(`${r.hours}h reported: ${r.text}`);
+  if (!parts.length) parts.push('Worked on, no activity times recorded');
   if (done.length) parts.push(`Finished: ${done.join('; ')}`);
   return parts.join('\n');
 }
@@ -57,21 +58,32 @@ export function timeline(log, p, today, hours = []) {
     const lane = laneOf(h.project);
     lane.worked.add(h.day);
     lane.hours.set(h.day, h);
-    lane.total += h.hours;
+    lane.total += h.hours + (h.reported || 0);
   }
+  // Measured hours are already split so each minute counts once across projects, so a plain sum is the day's total.
+  const sum = (d, f) => hours.filter(h => h.day === d).reduce((s, h) => s + (h[f] || 0), 0);
   return {
+    totals: days.map(d => {
+      const seen = sum(d, 'hours'), reported = +sum(d, 'reported').toFixed(2);
+      return {
+        label: seen + reported > 0 ? fmtHours(seen + reported) : '',
+        note: reported > 0 ? `incl. ${reported}h reported` : '',
+        title: seen + reported > 0 ? `About ${fmtHours(seen)} seen${reported > 0 ? `, ${reported}h reported` : ''}` : '',
+      };
+    }),
     days: days.map(d => ({day: d, label: p.scale === 'week' ? fmtDay(d).slice(0, -4) : String(parseDay(d).getDate()), today: d === today, future: d > today})),
     switches: days.map(d => log.filter(l => l.kind === 'switch' && l.day === d).map(l => l.text + (l.asked_by ? `, asked by ${l.asked_by}` : '')).join('; ')),
     lanes: [...lanes.values()].sort((a, b) => b.total - a.total || b.weight - a.weight || a.project.localeCompare(b.project)).map(lane => ({
       project: lane.project,
       cells: days.map(d => {
-        const h = lane.hours.get(d) || {hours: 0, commits: 0, prompts: 0};
+        const h = lane.hours.get(d) || {hours: 0, commits: 0, prompts: 0, reported: 0};
         const done = lane.done.get(d) || [];
         const worked = lane.worked.has(d);
+        const total = h.hours + (h.reported || 0);
         return {
-          worked, done, future: d > today, hours: h.hours,
-          level: worked ? hoursLevel(h.hours) : 0,
-          label: h.hours > 0 ? fmtHours(h.hours) : '',
+          worked, done, future: d > today, hours: total, reported: (h.reported || 0) > 0,
+          level: worked ? hoursLevel(total) : 0,
+          label: total > 0 ? fmtHours(total) : '',
           title: worked ? cellTitle({...h, done}) : '',
         };
       }),
@@ -79,8 +91,25 @@ export function timeline(log, p, today, hours = []) {
   };
 }
 
+// A 38-hour week spread over weekdays, counting the weekdays of the period up to and including today.
+export const WEEK_HOURS = 38;
+export function hoursGauge(p, today, hours) {
+  let workDays = 0;
+  for (let d = p.from; d <= p.to && d <= today; d = addDays(d, 1)) if (!isWeekend(d)) workDays++;
+  const seen = hours.reduce((s, h) => s + h.hours, 0), reported = +hours.reduce((s, h) => s + (h.reported || 0), 0).toFixed(2);
+  const expected = workDays * WEEK_HOURS / 5, total = seen + reported, scale = Math.max(total, expected) || 1;
+  const pct = v => `${(v / scale) * 100}%`;
+  return {
+    total: Math.round(total), expected: Math.round(expected), workDays, soFar: p.to >= today,
+    pct: expected ? Math.round((total / expected) * 100) : null,
+    seenW: pct(Math.min(seen, expected)), reportedW: pct(Math.max(0, Math.min(total, expected) - seen)),
+    overW: pct(Math.max(0, total - expected)), markX: pct(expected),
+    basis: `${reported > 0 ? `About ${Math.round(seen)}h seen + ${reported}h you reported · ` : ''}${WEEK_HOURS}h week · ${workDays} work ${workDays === 1 ? 'day' : 'days'}${p.to >= today ? ' so far' : ''} · Counts commits, Claude turns and time you report`,
+  };
+}
+
 export function periodSummary(log) {
-  const touched = new Set(log.filter(l => l.kind === 'worked' || l.kind === 'done').map(l => l.project)).size;
+  const touched = new Set(log.filter(l => l.kind === 'worked' || l.kind === 'done' || l.kind === 'time').map(l => l.project)).size;
   const done = log.filter(l => l.kind === 'done').length;
   const switches = log.filter(l => l.kind === 'switch').length;
   return `${touched} ${touched === 1 ? 'project' : 'projects'} touched, ${done} ${done === 1 ? 'thing' : 'things'} finished, ${switches} ${switches === 1 ? 'switch' : 'switches'} onto other work.`;
@@ -116,7 +145,7 @@ export function weekJournal(log, today) {
     days.push({
       day: d,
       label: d === today ? 'Today' : fmtDay(d).slice(0, -4),
-      worked: [...new Set(items.filter(l => l.kind === 'worked' || l.kind === 'done').map(l => l.project))],
+      worked: [...new Set(items.filter(l => l.kind === 'worked' || l.kind === 'done' || l.kind === 'time').map(l => l.project))],
       switches: items.filter(l => l.kind === 'switch').map(l => l.text + (l.asked_by ? `, asked by ${l.asked_by}` : '')),
       done: items.filter(l => l.kind === 'done'),
     });
@@ -155,13 +184,13 @@ export function projectNotes(tasks, log, current, known = [], active = [], hours
       if (groups.at(-1)?.day !== l.day) groups.push({day: l.day, label: dayLabel(l.day), items: []});
       groups.at(-1).items.push(l.text);
     }
-    const rows = hours.filter(h => h.project === project && h.hours > 0);
-    const worked = rows.length > 0 || log.some(l => l.project === project && l.kind === 'worked');
+    const rows = hours.filter(h => h.project === project && h.hours + (h.reported || 0) > 0);
+    const worked = rows.length > 0 || log.some(l => l.project === project && (l.kind === 'worked' || l.kind === 'time'));
     const titles = current ? open.filter(t => t.title !== project).map(t => `${t.title}${t.status === 'waiting' && t.agent_why ? `, waiting: ${t.agent_why}` : ''}`) : [];
     return {
       project,
       status: current ? projectStatus(open, active.includes(project)) : null,
-      hours: rows.reduce((s, h) => s + h.hours, 0),
+      hours: rows.reduce((s, h) => s + h.hours + (h.reported || 0), 0),
       days: rows.length,
       finished: done.length,
       groups,

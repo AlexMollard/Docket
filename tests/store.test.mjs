@@ -1,5 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {activeProjects, addLog, addMoment, estimateHours, hoursBetween, listTasks, logBetween, openStore, recentLog, removeLog, report, stats, updateLog, upsertTask} from '../src/store.mjs';
 
 const now = new Date('2026-12-15T10:00:00');
@@ -66,8 +70,8 @@ test('estimates hours from moments that join into sessions', () => {
   addMoment(db, {kind: 'prompt', project: 'Q', at: at(23, 30), ref: 'u3'});
   const hours = hoursBetween(db, '2026-12-14', '2026-12-14').map(h => ({...h, hours: +h.hours.toFixed(4)}));
   assert.deepEqual(hours, [
-    {day: '2026-12-14', project: 'P', commits: 1, prompts: 2, hours: +((25 + 15) / 60).toFixed(4)},
-    {day: '2026-12-14', project: 'Q', commits: 0, prompts: 1, hours: 0.25},
+    {day: '2026-12-14', project: 'P', commits: 1, prompts: 2, hours: +((25 + 15) / 60).toFixed(4), reported: 0, reports: []},
+    {day: '2026-12-14', project: 'Q', commits: 0, prompts: 1, hours: 0.25, reported: 0, reports: []},
   ]);
 });
 
@@ -88,6 +92,40 @@ test('time spent on two projects at once is split between them', () => {
   const hours = Object.fromEntries(hoursBetween(db, '2026-12-14', '2026-12-14').map(h => [h.project, +h.hours.toFixed(4)]));
   // The 45 shared minutes go half to each; the day adds up to its 2h15m.
   assert.deepEqual(hours, {P: +((135 - 22.5) / 60).toFixed(4), Q: +(22.5 / 60).toFixed(4)});
+});
+
+test('reported time adds beside measured hours and can be edited or removed', () => {
+  const db = openStore(':memory:');
+  addMoment(db, {kind: 'prompt', project: 'Game A', at: new Date(2026, 11, 9, 9, 0), ref: 'p'});
+  const unreal = addLog(db, {kind: 'time', project: 'Game A', text: 'Unreal testing', hours: 2, day: '2026-12-09'}, {now});
+  addLog(db, {kind: 'time', project: 'Game B', text: 'Meetings', hours: 1.5, day: '2026-12-09'}, {now});
+  const rows = hoursBetween(db, '2026-12-09', '2026-12-09');
+  const a = rows.find(r => r.project === 'Game A');
+  assert.equal(a.hours, 0.25, 'measured hours are untouched');
+  assert.equal(a.reported, 2);
+  assert.deepEqual(a.reports, [{hours: 2, text: 'Unreal testing'}]);
+  assert.deepEqual(rows.find(r => r.project === 'Game B'), {day: '2026-12-09', project: 'Game B', commits: 0, prompts: 0, hours: 0, reported: 1.5, reports: [{hours: 1.5, text: 'Meetings'}]});
+  assert.equal(updateLog(db, unreal.id, {hours: 3}, {now}).hours, 3);
+  assert.throws(() => updateLog(db, unreal.id, {hours: 30}, {now}), /at most 24/);
+  assert.equal(updateLog(db, unreal.id, {kind: 'note'}, {now}).hours, null, 'a time entry turned into a note loses its hours');
+  assert.throws(() => addLog(db, {kind: 'time', project: 'P', text: 'no hours'}, {now}), /needs hours/);
+  assert.throws(() => addLog(db, {kind: 'done', project: 'P', text: 'x', hours: 1}, {now}), /Only a time entry/);
+  assert.match(report(db, {now}), /reported 1.5h on 2026-12-09: Meetings/);
+});
+
+test('a log table from before reported time is migrated with its entries kept', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'docket-')), 'old.db');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('done','worked','switch','note')), project TEXT NOT NULL,
+    task_id INTEGER, text TEXT NOT NULL, asked_by TEXT, source TEXT);
+    INSERT INTO log VALUES (7, '2026-12-01T00:00:00Z', '2026-12-01', 'done', 'P', NULL, 'Kept', NULL, 'x');`);
+  old.close();
+  const db = openStore(file);
+  assert.equal(logBetween(db, '2026-12-01', '2026-12-01')[0].text, 'Kept');
+  assert.equal(addLog(db, {kind: 'time', project: 'P', text: 'Meetings', hours: 1, day: '2026-12-02'}, {now}).hours, 1);
+  db.close();
+  openStore(file).close(); // a second open finds nothing to migrate
 });
 
 test('a task finished on a past day is logged on that day', () => {

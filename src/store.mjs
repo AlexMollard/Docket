@@ -8,8 +8,23 @@ export const defaultDbPath = () => process.env.DOCKET_DB
   || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'Docket', 'docket.db');
 
 export const STATUSES = ['todo', 'doing', 'waiting', 'done', 'dropped'];
-export const LOG_KINDS = ['done', 'worked', 'switch', 'note'];
+// time: hours Alex reports that Docket cannot see (meetings, editor, testing); it adds to the measured hours.
+export const LOG_KINDS = ['done', 'worked', 'switch', 'note', 'time'];
 const OPEN = "status IN ('todo','doing','waiting')";
+const LOG_TABLE = `CREATE TABLE IF NOT EXISTS log (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL,
+      day TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('done','worked','switch','note','time')),
+      project TEXT NOT NULL,
+      task_id INTEGER REFERENCES tasks(id),
+      text TEXT NOT NULL,
+      asked_by TEXT,
+      source TEXT,
+      hours REAL CHECK ((kind = 'time') = (hours IS NOT NULL) AND (hours IS NULL OR (hours > 0 AND hours <= 24)))
+    );`;
+const LOG_INDEXES = `CREATE UNIQUE INDEX IF NOT EXISTS log_worked_once_a_day ON log(day, project) WHERE kind = 'worked';
+    CREATE INDEX IF NOT EXISTS log_day ON log(day);`;
 
 export function openStore(file = defaultDbPath()) {
   if (file !== ':memory:') mkdirSync(path.dirname(file), {recursive: true});
@@ -32,19 +47,8 @@ export function openStore(file = defaultDbPath()) {
       updated_at TEXT NOT NULL,
       done_at TEXT
     );
-    CREATE TABLE IF NOT EXISTS log (
-      id INTEGER PRIMARY KEY,
-      at TEXT NOT NULL,
-      day TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK (kind IN ('done','worked','switch','note')),
-      project TEXT NOT NULL,
-      task_id INTEGER REFERENCES tasks(id),
-      text TEXT NOT NULL,
-      asked_by TEXT,
-      source TEXT
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS log_worked_once_a_day ON log(day, project) WHERE kind = 'worked';
-    CREATE INDEX IF NOT EXISTS log_day ON log(day);
+    ${LOG_TABLE}
+    ${LOG_INDEXES}
     -- Timestamped things Alex did, for estimating hours: a commit, or a prompt typed to Claude.
     -- ref makes recording idempotent: the commit key or the transcript message id.
     CREATE TABLE IF NOT EXISTS moments (
@@ -59,7 +63,29 @@ export function openStore(file = defaultDbPath()) {
     -- How far each Claude transcript has been read, so the hook only reads what is new.
     CREATE TABLE IF NOT EXISTS ingested (path TEXT PRIMARY KEY, offset INTEGER NOT NULL);
   `);
+  migrateLog(db);
   return db;
+}
+
+// SQLite cannot change a CHECK constraint in place, so a log table from before the time kind is rebuilt once.
+function migrateLog(db) {
+  if (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'log'").get().sql.includes("'time'")) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Another process may have migrated while this one waited for the write lock.
+    if (!db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'log'").get().sql.includes("'time'")) {
+      db.exec(`ALTER TABLE log RENAME TO log_old;
+        ${LOG_TABLE}
+        INSERT INTO log (id, at, day, kind, project, task_id, text, asked_by, source)
+          SELECT id, at, day, kind, project, task_id, text, asked_by, source FROM log_old;
+        DROP TABLE log_old;
+        ${LOG_INDEXES}`);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 // Records one moment at its local day and minute.
@@ -105,7 +131,14 @@ export function hoursBetween(db, from, to) {
       for (const [a, b] of sessions(entry.minutes)) for (let m = a; m < b; m++) cover.set(m, [...(cover.get(m) || []), entry]);
     }
     for (const sharing of cover.values()) for (const entry of sharing) entry.hours += 1 / sharing.length;
-    for (const {minutes, ...entry} of projects.values()) out.push({...entry, hours: entry.hours / 60});
+    for (const {minutes, ...entry} of projects.values()) out.push({...entry, hours: entry.hours / 60, reported: 0, reports: []});
+  }
+  // Reported time sits beside the measured hours, never merged into them, so the two stay distinguishable.
+  for (const r of db.prepare("SELECT day, project, hours, text FROM log WHERE kind = 'time' AND day BETWEEN ? AND ? ORDER BY day, id").all(from, to)) {
+    let row = out.find(o => o.day === r.day && o.project === r.project);
+    if (!row) out.push(row = {day: r.day, project: r.project, commits: 0, prompts: 0, hours: 0, reported: 0, reports: []});
+    row.reported += r.hours;
+    row.reports.push({hours: r.hours, text: r.text});
   }
   return out;
 }
@@ -183,13 +216,19 @@ export function upsertTask(db, input, {now = new Date(), source} = {}) {
   return task;
 }
 
-export function addLog(db, {kind, project, text, task_id = null, asked_by = null, source = null, day}, {now = new Date()} = {}) {
+function checkHours(kind, hours) {
+  if (kind === 'time' && !(typeof hours === 'number' && hours > 0 && hours <= 24)) throw new Error('A time entry needs hours, more than 0 and at most 24.');
+  if (kind !== 'time' && hours != null) throw new Error('Only a time entry has hours.');
+}
+
+export function addLog(db, {kind, project, text, task_id = null, asked_by = null, source = null, day, hours = null}, {now = new Date()} = {}) {
   if (!LOG_KINDS.includes(kind)) throw new Error(`kind must be one of ${LOG_KINDS.join(', ')}.`);
   if (!project || !text) throw new Error('A log entry needs project and text.');
   if (task_id != null && !getTask(db, task_id)) throw new Error(`No task with id ${task_id}.`);
+  checkHours(kind, hours);
   checkDay(day, now);
-  const sql = `INSERT ${kind === 'worked' ? 'OR IGNORE ' : ''}INTO log (at, day, kind, project, task_id, text, asked_by, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
-  const {changes, lastInsertRowid} = db.prepare(sql).run(now.toISOString(), day || localDay(now), kind, project, task_id, text, asked_by, source);
+  const sql = `INSERT ${kind === 'worked' ? 'OR IGNORE ' : ''}INTO log (at, day, kind, project, task_id, text, asked_by, source, hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const {changes, lastInsertRowid} = db.prepare(sql).run(now.toISOString(), day || localDay(now), kind, project, task_id, text, asked_by, source, hours);
   return changes > 0 ? getLog(db, Number(lastInsertRowid)) : null;
 }
 
@@ -197,7 +236,7 @@ export function getLog(db, id) {
   return db.prepare('SELECT * FROM log WHERE id = ?').get(id);
 }
 
-const LOG_FIELDS = ['kind', 'project', 'text', 'day', 'task_id', 'asked_by'];
+const LOG_FIELDS = ['kind', 'project', 'text', 'day', 'task_id', 'asked_by', 'hours'];
 
 // Corrects an entry in place; a worked day that already exists for that project is refused.
 export function updateLog(db, id, input, {now = new Date()} = {}) {
@@ -206,6 +245,9 @@ export function updateLog(db, id, input, {now = new Date()} = {}) {
   const changes = LOG_FIELDS.filter(f => input[f] !== undefined);
   if (input.kind !== undefined && !LOG_KINDS.includes(input.kind)) throw new Error(`kind must be one of ${LOG_KINDS.join(', ')}.`);
   if (input.task_id != null && !getTask(db, input.task_id)) throw new Error(`No task with id ${input.task_id}.`);
+  // Turning a time entry into another kind drops its hours rather than refusing.
+  if (input.kind !== undefined && input.kind !== 'time' && before.kind === 'time' && input.hours === undefined) { input = {...input, hours: null}; changes.push('hours'); }
+  checkHours(input.kind ?? before.kind, input.hours !== undefined ? input.hours : before.hours);
   checkDay(input.day, now);
   if (!changes.length) return before;
   try {
@@ -274,6 +316,7 @@ export function report(db, {days = 7, now = new Date()} = {}) {
       lines.push(`- [${t.status}] #${t.id} ${t.title}${t.ref ? ` (${t.ref})` : ''}${t.asked_by ? `, asked by ${t.asked_by}` : ''}${when ? `; ${when}` : ''}${t.agent_why ? `. ${t.agent_why}` : ''}`);
     }
     for (const l of log.filter(l => l.project === name && l.kind === 'done')) lines.push(`- done ${l.day}: ${l.text}`);
+    for (const l of log.filter(l => l.project === name && l.kind === 'time')) lines.push(`- reported ${l.hours}h on ${l.day}: ${l.text}`);
     lines.push('');
   }
   const switches = log.filter(l => l.kind === 'switch');

@@ -66,6 +66,19 @@ h1, h2, h3, p { margin: 0; }
 .report-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px 32px; }
 .report-head h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
 .report-head p { margin-top: 6px; font-size: 15px; }
+.gauge { margin-top: 16px; width: 440px; max-width: 100%; }
+.gauge-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.gauge-total { font-family: 'JetBrains Mono Variable', monospace; font-size: 20px; font-weight: 500; }
+.gauge-pct { font-family: 'JetBrains Mono Variable', monospace; font-size: 13px; color: var(--muted); }
+.gauge-pct.warn { color: var(--accent-bright); }
+.gauge-bar { position: relative; display: flex; margin-top: 8px; height: 10px; border-radius: 5px; background: #262626; }
+.gauge-bar > span:not(.mark) { height: 100%; }
+.gauge-bar > span:first-child { border-radius: 5px 0 0 5px; }
+.gauge-bar .seen { background: #7d7d7a; }
+.gauge-bar .reported { background: repeating-linear-gradient(135deg, #a5a5a2 0 3px, #575755 3px 6px); }
+.gauge-bar .over { background: var(--accent); border-radius: 0 5px 5px 0; }
+.gauge-bar .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--fg); }
+.report-head .gauge p { margin-top: 8px; font-size: 12px; }
 .controls { display: flex; gap: 12px; }
 .segmented { display: flex; padding: 3px; background: var(--surface); border-radius: 6px; }
 .segmented button { border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-weight: 600; padding: 8px 16px; min-height: 38px; }
@@ -90,6 +103,13 @@ h1, h2, h3, p { margin: 0; }
 .cell .hours { font-family: 'JetBrains Mono Variable', monospace; font-size: 12px; font-weight: 500; color: var(--fg-2); white-space: nowrap; }
 .cell.l3 .hours, .cell.l4 .hours { color: var(--fg); }
 .cell .dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; }
+.cell.reported, .key.reported { outline: 1.5px dashed var(--accent); outline-offset: -2px; }
+.key.reported { background: transparent; outline-offset: -1px; }
+.tl-total { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--rule-strong); }
+.tl-total > span:first-child { font-weight: 700; font-size: 13px; }
+.tl-total > span:not(:first-child) { text-align: center; line-height: 1.25; }
+.total-hours { font-family: 'JetBrains Mono Variable', monospace; font-size: 13px; font-weight: 500; }
+.total-note { display: block; font-size: 11px; color: var(--faint); }
 .ramp { display: flex; gap: 2px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
 .empty { padding: 12px 0; }

@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {ChevronLeft, ChevronRight, Shuffle} from 'lucide-react';
 import {usePoll} from './poll.js';
-import {copyText, noteMeta, period, periodSummary, projectNotes, timeline} from './derive.mjs';
+import {copyText, hoursGauge, noteMeta, period, periodSummary, projectNotes, timeline} from './derive.mjs';
 
 const SHOWN_DAYS = 3;
 
@@ -39,6 +39,7 @@ export default function Report({state}) {
   if (!log || !hours) return null;
   const t = timeline(log, p, state.today, hours);
   const summary = periodSummary(log);
+  const g = hoursGauge(p, state.today, hours);
   const order = t.lanes.map(l => l.project);
   const rankOf = n => (order.indexOf(n.project) + 1) || order.length + 1;
   const notes = projectNotes(state.tasks, log, offset === 0, state.workProjects, state.active, hours).sort((a, b) => rankOf(a) - rankOf(b));
@@ -50,9 +51,24 @@ export default function Report({state}) {
   return (
     <main className="report">
       <div className="report-head">
-        <div>
+        <div className="report-title">
           <h1>{p.label}</h1>
           <p className="soft">{summary}</p>
+          {g.workDays > 0 && (
+            <div className="gauge">
+              <div className="gauge-head">
+                <span><span className="gauge-total">{g.total}h</span><span className="muted"> of {g.expected}h expected{g.soFar ? ' so far' : ''}</span></span>
+                <span className={`gauge-pct${g.pct > 100 ? ' warn' : ''}`}>{g.pct}%</span>
+              </div>
+              <div className="gauge-bar" role="img" aria-label={`${g.total} hours of ${g.expected} expected`}>
+                <span className="seen" style={{width: g.seenW}} />
+                <span className="reported" style={{width: g.reportedW}} />
+                <span className="over" style={{width: g.overW}} />
+                <span className="mark" style={{left: g.markX}} />
+              </div>
+              <p className="faint">{g.basis}</p>
+            </div>
+          )}
         </div>
         <div className="controls">
           <div className="segmented" role="group" aria-label="Time scale">
@@ -81,15 +97,22 @@ export default function Report({state}) {
             <div className="tl-row" style={cols} key={lane.project}>
               <span className="lane-name" title={lane.project}>{lane.project}</span>
               {lane.cells.map((c, i) => (
-                <span key={t.days[i].day} className={`cell${c.level ? ` l${c.level}` : ''}${c.future && !c.worked ? ' future' : ''}`} title={c.title || undefined}>
+                <span key={t.days[i].day} className={`cell${c.level ? ` l${c.level}` : ''}${c.future && !c.worked ? ' future' : ''}${c.reported ? ' reported' : ''}`} title={c.title || undefined}>
                   {c.label && <span className="hours">{c.label}</span>}
                   {c.done.length > 0 && <span className="dot" />}
                 </span>
               ))}
             </div>
           ))}
+          {t.lanes.length > 0 && (
+            <div className="tl-row tl-total" style={cols}>
+              <span>Total</span>
+              {t.totals.map((d, i) => <span key={t.days[i].day} title={d.title || undefined}><span className="total-hours">{d.label}</span>{d.note && <span className="total-note">{d.note}</span>}</span>)}
+            </div>
+          )}
           <div className="legend">
             <span>Less<span className="ramp" aria-hidden="true"><span className="key l1" /><span className="key l2" /><span className="key l3" /><span className="key l4" /></span>More hours: estimated from your commits and Claude turns</span>
+            <span><span className="key reported" />Includes time you reported</span>
             <span><span className="dot" />Something finished</span>
             <span><Shuffle size={14} className="warn" aria-hidden="true" />Moved onto other work</span>
           </div>

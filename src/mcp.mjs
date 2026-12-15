@@ -37,11 +37,12 @@ export function createServer(db, {checkWork = assertWork, listWork = workProject
     return upsertTask(db, args, {source: 'mcp'});
   });
 
-  tool('log', 'Work projects only. Add, correct or remove activity. Without id it adds an entry: done (finished a piece of work), switch (Alex was moved off one task onto another; text like "Launcher -> Game A crashes", asked_by who asked), worked (a day spent on a project) or note. Set day to backfill something that happened earlier. With id (from the activity tool) it changes the given fields, or deletes the entry with remove: true.', {
+  tool('log', 'Work projects only. Add, correct or remove activity. Without id it adds an entry: done (finished a piece of work), switch (Alex was moved off one task onto another; text like "Launcher -> Game A crashes", asked_by who asked), worked (a day spent on a project), note, or time (hours Alex tells you he spent that Docket cannot see, such as meetings, editor or Unreal time, testing; set hours and say what in text, e.g. "Unreal testing"; only log hours Alex gives you, never estimate them). Set day to backfill something that happened earlier. With id (from the activity tool) it changes the given fields, or deletes the entry with remove: true.', {
     id: z.number().int().optional(), remove: z.boolean().optional(),
     kind: z.enum(LOG_KINDS).optional(), project: z.string().min(1).optional(), text: z.string().min(1).optional(),
     day: date.optional().describe('YYYY-MM-DD it happened. Default today; never in the future.'),
     task_id: z.number().int().nullable().optional(), asked_by: z.string().nullable().optional(),
+    hours: z.number().positive().max(24).optional().describe('time entries only: hours Alex reported, e.g. 1.5.'),
   }, async ({id, remove, ...fields}) => {
     if (id == null) {
       if (remove) throw new Error('remove needs the id of the entry to delete.');
