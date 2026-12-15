@@ -141,26 +141,53 @@ export function projectStatus(open, active = false) {
 }
 
 // The current period also lists every known work project, even with nothing logged.
-export function projectNotes(tasks, log, current, known = [], active = []) {
+const dayLabel = s => fmtDay(s).slice(0, -4); // "Tue 15"
+
+// One note per project: estimated hours, finished work grouped by day (newest first) and open tasks.
+// quiet: nothing worked, finished or open, so the summary folds it into one line.
+export function projectNotes(tasks, log, current, known = [], active = [], hours = []) {
   const names = [...new Set([...log.filter(l => l.kind !== 'switch').map(l => l.project), ...(current ? [...tasks.map(t => t.project), ...known] : [])])];
   return names.map(project => {
     const open = tasks.filter(t => t.project === project);
-    const done = log.filter(l => l.project === project && l.kind === 'done');
+    const done = log.filter(l => l.project === project && l.kind === 'done').sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+    const groups = [];
+    for (const l of done) {
+      if (groups.at(-1)?.day !== l.day) groups.push({day: l.day, label: dayLabel(l.day), items: []});
+      groups.at(-1).items.push(l.text);
+    }
+    const rows = hours.filter(h => h.project === project && h.hours > 0);
+    const worked = rows.length > 0 || log.some(l => l.project === project && l.kind === 'worked');
+    const titles = current ? open.filter(t => t.title !== project).map(t => `${t.title}${t.status === 'waiting' && t.agent_why ? `, waiting: ${t.agent_why}` : ''}`) : [];
     return {
       project,
       status: current ? projectStatus(open, active.includes(project)) : null,
-      done: done.map(l => `${l.text} (${fmtDay(l.day).slice(0, -4)})`),
-      open: current ? open.map(t => `${t.title}${t.status === 'waiting' && t.agent_why ? `, waiting: ${t.agent_why}` : ''}`) : [],
+      hours: rows.reduce((s, h) => s + h.hours, 0),
+      days: rows.length,
+      finished: done.length,
+      groups,
+      open: titles,
+      quiet: !worked && !done.length && !(current && open.length),
     };
   });
 }
 
-export function copyText(p, summary, notes) {
-  const lines = [`${p.label}: ${summary}`, ''];
-  for (const n of notes) {
-    lines.push(`${n.project}${n.status ? ` (${n.status.text})` : ''}`);
-    if (n.done.length) lines.push(`  Finished: ${n.done.join('; ')}`);
-    if (n.open.length) lines.push(`  Open: ${n.open.join('; ')}`);
+export function noteMeta(n) {
+  const finished = n.finished ? `${n.finished} finished` : 'Nothing finished';
+  return n.days ? `About ${fmtHours(n.hours)} over ${n.days} ${n.days === 1 ? 'day' : 'days'} · ${finished}` : finished;
+}
+
+// Plain text with bullets so it pastes cleanly into chat or email; hours stay out on purpose (they are estimates).
+export function copyText(p, summary, notes, today) {
+  const end = p.to < today ? p.to : today;
+  const lines = [`${p.label} (${fmtShort(p.from)} to ${fmtShort(end)})`, summary, ''];
+  for (const n of notes.filter(n => !n.quiet)) {
+    const status = n.status ? ` (${n.status.text[0].toLowerCase()}${n.status.text.slice(1)})` : '';
+    lines.push(`${n.project}${status}`);
+    if (n.open.length) lines.push(`Working on: ${n.open.join('; ')}`);
+    for (const g of n.groups) for (const t of g.items) lines.push(`• ${t} (${g.label})`);
+    lines.push('');
   }
-  return lines.join('\n');
+  const quiet = notes.filter(n => n.quiet).map(n => n.project);
+  if (quiet.length) lines.push(`No activity: ${quiet.join(', ')}`);
+  return lines.join('\n').trimEnd();
 }

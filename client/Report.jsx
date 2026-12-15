@@ -1,7 +1,33 @@
 import {useState} from 'react';
 import {ChevronLeft, ChevronRight, Shuffle} from 'lucide-react';
 import {usePoll} from './poll.js';
-import {copyText, period, periodSummary, projectNotes, timeline} from './derive.mjs';
+import {copyText, noteMeta, period, periodSummary, projectNotes, timeline} from './derive.mjs';
+
+const SHOWN_DAYS = 3;
+
+function Note({n}) {
+  const [all, setAll] = useState(false);
+  const groups = all ? n.groups : n.groups.slice(0, SHOWN_DAYS);
+  const hidden = n.groups.slice(SHOWN_DAYS).reduce((s, g) => s + g.items.length, 0);
+  return (
+    <article>
+      <div className="note-head"><h3>{n.project}</h3>{n.status && <span className={`pill tone-${n.status.tone}`}>{n.status.text}</span>}</div>
+      <p className="note-meta">{noteMeta(n)}</p>
+      {n.open.length > 0 && <p className="note-next"><span className="faint">Working on </span>{n.open.join('; ')}</p>}
+      {groups.length > 0 && (
+        <dl className="done-days">
+          {groups.map(g => (
+            <div key={g.day}>
+              <dt>{g.label}</dt>
+              <dd><ul>{g.items.map((t, i) => <li key={i}>{t}</li>)}</ul></dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {hidden > 0 && <button type="button" className="link-button" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : `Show ${hidden} more`}</button>}
+    </article>
+  );
+}
 
 export default function Report({state}) {
   const [scale, setScale] = useState('week');
@@ -15,10 +41,11 @@ export default function Report({state}) {
   const summary = periodSummary(log);
   const order = t.lanes.map(l => l.project);
   const rankOf = n => (order.indexOf(n.project) + 1) || order.length + 1;
-  const notes = projectNotes(state.tasks, log, offset === 0, state.workProjects, state.active).sort((a, b) => rankOf(a) - rankOf(b));
+  const notes = projectNotes(state.tasks, log, offset === 0, state.workProjects, state.active, hours).sort((a, b) => rankOf(a) - rankOf(b));
+  const quiet = notes.filter(n => n.quiet).map(n => n.project);
   const cols = {gridTemplateColumns: `120px repeat(${t.days.length}, minmax(0, 1fr))`};
   const pick = s => { setScale(s); setOffset(0); };
-  const copy = () => navigator.clipboard.writeText(copyText(p, summary, notes)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  const copy = () => navigator.clipboard.writeText(copyText(p, summary, notes, state.today)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
   return (
     <main className="report">
@@ -74,16 +101,9 @@ export default function Report({state}) {
         <button type="button" className="primary-button" onClick={copy}>{copied ? 'Copied' : 'Copy for boss'}</button>
       </div>
       <section className="notes" aria-label="By project">
-        {notes.map(n => (
-          <article key={n.project}>
-            <div className="note-head"><h3>{n.project}</h3>{n.status && <span className={`tone-${n.status.tone}`}>{n.status.text}</span>}</div>
-            <p className="soft">
-              {n.done.length ? `Finished: ${n.done.join('; ')}.` : 'Nothing finished.'}
-              {n.open.length > 0 && ` Open: ${n.open.join('; ')}.`}
-            </p>
-          </article>
-        ))}
+        {notes.filter(n => !n.quiet).map(n => <Note key={n.project} n={n} />)}
       </section>
+      {quiet.length > 0 && <p className="quiet faint">No activity {scale === 'week' ? 'this week' : 'this month'}: {quiet.join(', ')}</p>}
     </main>
   );
 }

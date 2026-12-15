@@ -100,12 +100,27 @@ h1, h2, h3, p { margin: 0; }
 .summary-head h2 { font-size: 18px; font-weight: 700; }
 .primary-button { border: 0; border-radius: 4px; background: var(--accent); color: var(--on-accent); font-weight: 600; padding: 10px 18px; min-height: 44px; min-width: 140px; }
 .primary-button:hover { background: var(--accent-bright); }
-.notes { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 0 48px; }
-.notes article { padding: 18px 0; border-top: 1px solid var(--rule); }
-.note-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; }
+@media (max-width: 900px) { .notes { grid-template-columns: minmax(0, 1fr); } }
+.notes article { padding: 20px 0 22px; border-top: 1px solid var(--rule); }
+.note-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .note-head h3 { font-size: 16px; font-weight: 700; }
-.note-head span { font-size: 13px; white-space: nowrap; }
-.notes p { margin-top: 6px; }
+.pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #262626; white-space: nowrap; }
+.pill.tone-normal { background: #3a2a21; color: var(--accent-bright); }
+.pill.tone-warn { background: #3a2a21; }
+.note-meta { margin-top: 4px; font-size: 13px; color: var(--faint); }
+.note-next { margin-top: 10px; font-size: 13px; color: var(--fg-2); }
+.note-next .faint { font-size: 13px; }
+.done-days { margin: 12px 0 0; display: grid; gap: 6px; }
+.done-days > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 12px; }
+.done-days dt { font-family: 'JetBrains Mono Variable', monospace; font-size: 12px; color: var(--faint); padding-top: 2px; }
+.done-days dd { margin: 0; }
+.done-days ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.done-days li { position: relative; padding-left: 14px; color: var(--fg-2); }
+.done-days li::before { content: ''; position: absolute; left: 0; top: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.link-button { margin: 10px 0 0 64px; padding: 4px 0; border: 0; background: transparent; color: var(--accent); font-weight: 600; font-size: 13px; cursor: pointer; }
+.link-button:hover { color: var(--accent-bright); }
+.quiet { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--rule); font-size: 13px; }
 .tone-normal { color: var(--fg); }
 .tone-warn { color: var(--accent-bright); }
 .tone-muted { color: var(--muted); }

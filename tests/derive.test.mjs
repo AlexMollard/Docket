@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {copyText, dueText, fmtHours, hoursLevel, period, periodSummary, projectNotes, projectStatus, riskText, timeline, weekJournal, workingOn} from '../client/derive.mjs';
+import {copyText, dueText, fmtHours, hoursLevel, noteMeta, period, periodSummary, projectNotes, projectStatus, riskText, timeline, weekJournal, workingOn} from '../client/derive.mjs';
 
 const today = '2026-12-15'; // a Tuesday
 const log = [
@@ -76,14 +76,22 @@ test('working-on splits now, queue and blocked; journal runs back to Monday', ()
   assert.deepEqual(j[1].switches, ['Launcher -> Game A, asked by Boss']);
 });
 
-test('copy text lists each project with status, finished and open work', () => {
-  const tasks = [{project: 'Game A', title: 'Networking', status: 'doing', due: '2026-12-17'}];
-  const notes = projectNotes(tasks, log.filter(l => l.day <= today), true);
-  const text = copyText(period('week', today), 'x.', notes);
-  assert.match(text, /^Week of 14 Dec: x\./);
-  assert.match(text, /Game A \(On track, due Thu 17 Dec\)\n {2}Finished: Fixed the drop crash \(Tue 15\)\n {2}Open: Networking/);
-  assert.match(text, /Game B \(No open work\)\n {2}Finished: Reproduced the crash \(Mon 14\)/);
-  const withKnown = projectNotes(tasks, [], true, ['Game A', 'Game C']);
+test('copy text lists each project with status, open work and dated bullets', () => {
+  const tasks = [{project: 'Game A', title: 'Networking', status: 'doing', due: '2026-12-17'}, {project: 'Game C', title: 'Game C', status: 'todo'}];
+  const extra = [{day: '2026-12-15', kind: 'done', project: 'Game B', text: 'Shipped the fix'}];
+  const hours = [{day: '2026-12-14', project: 'Game B', hours: 2.2}, {day: '2026-12-15', project: 'Game B', hours: 1}];
+  const notes = projectNotes(tasks, [...log, ...extra].filter(l => l.day <= today), true, ['Game D'], [], hours);
+  const b = notes.find(n => n.project === 'Game B');
+  assert.deepEqual(b.groups.map(g => [g.label, g.items]), [['Tue 15', ['Shipped the fix']], ['Mon 14', ['Reproduced the crash']]], 'newest day first');
+  assert.equal(noteMeta(b), 'About 3h over 2 days · 2 finished');
+  assert.deepEqual(notes.find(n => n.project === 'Game C').open, [], 'a task named after its project adds nothing');
+  assert.deepEqual(notes.filter(n => n.quiet).map(n => n.project), ['Game D']);
+  const text = copyText(period('week', today), 'x.', notes, today);
+  assert.match(text, /^Week of 14 Dec \(14 Dec to 15 Dec\)\nx\.\n\n/);
+  assert.match(text, /Game A \(on track, due Thu 17 Dec\)\nWorking on: Networking\n• Fixed the drop crash \(Tue 15\)\n\n/);
+  assert.match(text, /Game B \(no open work\)\n• Shipped the fix \(Tue 15\)\n• Reproduced the crash \(Mon 14\)/);
+  assert.match(text, /\nNo activity: Game D$/);
+  const withKnown = projectNotes(tasks.slice(0, 1), [], true, ['Game A', 'Game C']);
   assert.deepEqual(withKnown.map(n => [n.project, n.status.text]), [['Game A', 'On track, due Thu 17 Dec'], ['Game C', 'No open work']]);
   assert.deepEqual(projectNotes(tasks, [], false, ['Game C']), [], 'past periods only list projects with activity');
 });
