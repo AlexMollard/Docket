@@ -112,7 +112,7 @@ test('copy text lists each project with status, open work and dated bullets', ()
   assert.deepEqual(notes.filter(n => n.quiet).map(n => n.project), ['Game D']);
   const p = period('week', today);
   const text = copyText(p, 'x.', notes, today, hoursGauges(p, today, hours), hours);
-  assert.match(text, /^Week of 14 Dec \(14 Dec to 15 Dec\)\nx\.\nHours: about 3h of clock time against 15h for a 38-hour week so far \(21%\), and about 3h across projects, adding up each project's own time\.\n\n/);
+  assert.match(text, /^Week of 14 Dec \(14 Dec to 15 Dec\)\nx\.\nHours: about 3h of clock time over 2 work days, where a 38-hour week would be 15h \(21%\)\. Counting each project's own time, about 3h across projects \(21%\)\.\n\n/);
   assert.match(text, /Game A \(on track, due Thu 17 Dec\)\nWorking on: Networking\n• Fixed the drop crash \(Tue 15\)\n\n/);
   assert.match(text, /Game B \(no open work, about 3h\)\n• Shipped the fix \(Tue 15\)\n• Reproduced the crash \(Mon 14\)/);
   assert.match(text, /\nNo activity: Game D$/);

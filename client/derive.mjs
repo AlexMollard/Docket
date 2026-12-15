@@ -220,8 +220,7 @@ export function noteMeta(n) {
 // The hours line for the copied report, from hoursGauges; hours are estimates, so they read as "about".
 function hoursLine({workDays, gauges: [clock, across]}, reported) {
   if (!workDays) return '';
-  const vs = `${clock.expected}h for a ${WEEK_HOURS}-hour week${clock.soFar ? ' so far' : ''}`;
-  return `Hours: about ${clock.total}h of clock time against ${vs} (${clock.pct}%), and about ${across.total}h across projects, adding up each project's own time.${reported > 0 ? ` Includes ${reported}h reported by hand.` : ''}`;
+  return `Hours: about ${clock.total}h of clock time over ${workDays} work ${workDays === 1 ? 'day' : 'days'}, where a ${WEEK_HOURS}-hour week would be ${clock.expected}h (${clock.pct}%). Counting each project's own time, about ${across.total}h across projects (${across.pct}%).${reported > 0 ? ` Includes ${reported}h reported by hand.` : ''}`;
 }
 
 // Plain text with bullets so it pastes cleanly into chat or email.
