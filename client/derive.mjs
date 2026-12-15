@@ -217,13 +217,22 @@ export function noteMeta(n) {
   return n.days ? `About ${fmtHours(n.hours)} over ${n.days} ${n.days === 1 ? 'day' : 'days'} · ${finished}` : finished;
 }
 
-// Plain text with bullets so it pastes cleanly into chat or email; hours stay out on purpose (they are estimates).
-export function copyText(p, summary, notes, today) {
+// The hours line for the copied report, from hoursGauges; hours are estimates, so they read as "about".
+function hoursLine({workDays, gauges: [clock, across]}, reported) {
+  if (!workDays) return '';
+  const vs = `${clock.expected}h for a ${WEEK_HOURS}-hour week${clock.soFar ? ' so far' : ''}`;
+  return `Hours: about ${clock.total}h of clock time against ${vs} (${clock.pct}%), and about ${across.total}h across projects, adding up each project's own time.${reported > 0 ? ` Includes ${reported}h reported by hand.` : ''}`;
+}
+
+// Plain text with bullets so it pastes cleanly into chat or email.
+export function copyText(p, summary, notes, today, gauges, hours = []) {
   const end = p.to < today ? p.to : today;
-  const lines = [`${p.label} (${fmtShort(p.from)} to ${fmtShort(end)})`, summary, ''];
+  const reported = +hours.reduce((s, h) => s + (h.reported || 0), 0).toFixed(2);
+  const lines = [`${p.label} (${fmtShort(p.from)} to ${fmtShort(end)})`, summary, ...(gauges ? [hoursLine(gauges, reported)].filter(Boolean) : []), ''];
   for (const n of notes.filter(n => !n.quiet)) {
-    const status = n.status ? ` (${n.status.text[0].toLowerCase()}${n.status.text.slice(1)})` : '';
-    lines.push(`${n.project}${status}`);
+    const status = n.status ? `${n.status.text[0].toLowerCase()}${n.status.text.slice(1)}` : '';
+    const detail = [status, n.days ? `about ${fmtHours(n.hours)}` : ''].filter(Boolean).join(', ');
+    lines.push(`${n.project}${detail ? ` (${detail})` : ''}`);
     if (n.open.length) lines.push(`Working on: ${n.open.join('; ')}`);
     for (const g of n.groups) for (const t of g.items) lines.push(`• ${t} (${g.label})`);
     lines.push('');

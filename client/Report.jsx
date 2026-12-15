@@ -46,7 +46,7 @@ export default function Report({state}) {
   const quiet = notes.filter(n => n.quiet).map(n => n.project);
   const cols = {gridTemplateColumns: `130px repeat(${t.days.length}, minmax(0, 1fr))`};
   const pick = s => { setScale(s); setOffset(0); };
-  const copy = () => navigator.clipboard.writeText(copyText(p, summary, notes, state.today)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  const copy = () => navigator.clipboard.writeText(copyText(p, summary, notes, state.today, gauges, hours)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
   return (
     <main className="report">

@@ -110,11 +110,14 @@ test('copy text lists each project with status, open work and dated bullets', ()
   assert.equal(noteMeta(b), 'About 3h over 2 days · 2 finished');
   assert.deepEqual(notes.find(n => n.project === 'Game C').open, [], 'a task named after its project adds nothing');
   assert.deepEqual(notes.filter(n => n.quiet).map(n => n.project), ['Game D']);
-  const text = copyText(period('week', today), 'x.', notes, today);
-  assert.match(text, /^Week of 14 Dec \(14 Dec to 15 Dec\)\nx\.\n\n/);
+  const p = period('week', today);
+  const text = copyText(p, 'x.', notes, today, hoursGauges(p, today, hours), hours);
+  assert.match(text, /^Week of 14 Dec \(14 Dec to 15 Dec\)\nx\.\nHours: about 3h of clock time against 15h for a 38-hour week so far \(21%\), and about 3h across projects, adding up each project's own time\.\n\n/);
   assert.match(text, /Game A \(on track, due Thu 17 Dec\)\nWorking on: Networking\n• Fixed the drop crash \(Tue 15\)\n\n/);
-  assert.match(text, /Game B \(no open work\)\n• Shipped the fix \(Tue 15\)\n• Reproduced the crash \(Mon 14\)/);
+  assert.match(text, /Game B \(no open work, about 3h\)\n• Shipped the fix \(Tue 15\)\n• Reproduced the crash \(Mon 14\)/);
   assert.match(text, /\nNo activity: Game D$/);
+  const withReport = copyText(p, 'x.', notes, today, hoursGauges(p, today, [...hours, {day: today, project: 'Game A', hours: 0, reported: 1.5}]), [{reported: 1.5}]);
+  assert.match(withReport, /Includes 1.5h reported by hand\.\n/);
   const withKnown = projectNotes(tasks.slice(0, 1), [], true, ['Game A', 'Game C']);
   assert.deepEqual(withKnown.map(n => [n.project, n.status.text]), [['Game A', 'On track, due Thu 17 Dec'], ['Game C', 'No open work']]);
   assert.deepEqual(projectNotes(tasks, [], false, ['Game C']), [], 'past periods only list projects with activity');
