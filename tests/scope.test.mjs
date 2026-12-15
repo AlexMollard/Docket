@@ -82,7 +82,7 @@ test('records only typed prompts from transcripts, resuming where it stopped', a
   const result = await backfillTranscripts(db, {since: '2026-12-01', dir, projectFor, now});
   assert.deepEqual(result, {files: 1, projectDays: {Game: 1}, worked_added: 1});
   // Only the 9:00 prompt counts: Claude's replies, tool results, injected context and the personal folder do not.
-  assert.deepEqual(hoursBetween(db, '2026-12-14', '2026-12-14'), [{day: '2026-12-14', project: 'Game', commits: 0, prompts: 1, hours: 0.25, reported: 0, reports: []}]);
+  assert.deepEqual(hoursBetween(db, '2026-12-14', '2026-12-14'), [{day: '2026-12-14', project: 'Game', commits: 0, prompts: 1, hours: 0.25, full: 0.25, reported: 0, reports: []}]);
   // A later turn appends; a resumed read takes only the new line, and a half-written line waits.
   appendFileSync(file, line('user', '11:00', work, {message: {content: 'next'}}) + '{"type":"user","timest');
   await ingestTranscript(db, file, {projectFor, resume: true});

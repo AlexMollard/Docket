@@ -70,8 +70,8 @@ test('estimates hours from moments that join into sessions', () => {
   addMoment(db, {kind: 'prompt', project: 'Q', at: at(23, 30), ref: 'u3'});
   const hours = hoursBetween(db, '2026-12-14', '2026-12-14').map(h => ({...h, hours: +h.hours.toFixed(4)}));
   assert.deepEqual(hours, [
-    {day: '2026-12-14', project: 'P', commits: 1, prompts: 2, hours: +((25 + 15) / 60).toFixed(4), reported: 0, reports: []},
-    {day: '2026-12-14', project: 'Q', commits: 0, prompts: 1, hours: 0.25, reported: 0, reports: []},
+    {day: '2026-12-14', project: 'P', commits: 1, prompts: 2, hours: +((25 + 15) / 60).toFixed(4), full: (25 + 15) / 60, reported: 0, reports: []},
+    {day: '2026-12-14', project: 'Q', commits: 0, prompts: 1, hours: 0.25, full: 0.25, reported: 0, reports: []},
   ]);
 });
 
@@ -92,6 +92,9 @@ test('time spent on two projects at once is split between them', () => {
   const hours = Object.fromEntries(hoursBetween(db, '2026-12-14', '2026-12-14').map(h => [h.project, +h.hours.toFixed(4)]));
   // The 45 shared minutes go half to each; the day adds up to its 2h15m.
   assert.deepEqual(hours, {P: +((135 - 22.5) / 60).toFixed(4), Q: +(22.5 / 60).toFixed(4)});
+  // Across projects, each keeps its whole time: 2h15m plus 45m.
+  const full = Object.fromEntries(hoursBetween(db, '2026-12-14', '2026-12-14').map(h => [h.project, h.full]));
+  assert.deepEqual(full, {P: 135 / 60, Q: 45 / 60});
 });
 
 test('reported time adds beside measured hours and can be edited or removed', () => {
@@ -104,7 +107,7 @@ test('reported time adds beside measured hours and can be edited or removed', ()
   assert.equal(a.hours, 0.25, 'measured hours are untouched');
   assert.equal(a.reported, 2);
   assert.deepEqual(a.reports, [{hours: 2, text: 'Unreal testing'}]);
-  assert.deepEqual(rows.find(r => r.project === 'Game B'), {day: '2026-12-09', project: 'Game B', commits: 0, prompts: 0, hours: 0, reported: 1.5, reports: [{hours: 1.5, text: 'Meetings'}]});
+  assert.deepEqual(rows.find(r => r.project === 'Game B'), {day: '2026-12-09', project: 'Game B', commits: 0, prompts: 0, hours: 0, full: 0, reported: 1.5, reports: [{hours: 1.5, text: 'Meetings'}]});
   assert.equal(updateLog(db, unreal.id, {hours: 3}, {now}).hours, 3);
   assert.throws(() => updateLog(db, unreal.id, {hours: 30}, {now}), /at most 24/);
   assert.equal(updateLog(db, unreal.id, {kind: 'note'}, {now}).hours, null, 'a time entry turned into a note loses its hours');

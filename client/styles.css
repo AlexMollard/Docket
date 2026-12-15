@@ -66,7 +66,11 @@ h1, h2, h3, p { margin: 0; }
 .report-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px 32px; }
 .report-head h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
 .report-head p { margin-top: 6px; font-size: 15px; }
-.gauge { margin-top: 16px; width: 440px; max-width: 100%; }
+.head-right { margin-left: auto; display: flex; align-items: flex-end; justify-content: flex-end; flex-wrap: wrap; gap: 16px 32px; }
+.gauges { display: flex; flex-wrap: wrap; gap: 16px 28px; }
+.gauge { width: 300px; max-width: 100%; }
+.gauge-name { font-size: 12px; font-weight: 600; color: var(--muted); }
+.gauge-head { margin-top: 2px; }
 .gauge-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .gauge-total { font-family: 'JetBrains Mono Variable', monospace; font-size: 20px; font-weight: 500; }
 .gauge-pct { font-family: 'JetBrains Mono Variable', monospace; font-size: 13px; color: var(--muted); }
@@ -105,11 +109,11 @@ h1, h2, h3, p { margin: 0; }
 .cell .dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; }
 .cell.reported, .key.reported { outline: 1.5px dashed var(--accent); outline-offset: -2px; }
 .key.reported { background: transparent; outline-offset: -1px; }
-.tl-total { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--rule-strong); }
-.tl-total > span:first-child { font-weight: 700; font-size: 13px; }
-.tl-total > span:not(:first-child) { text-align: center; line-height: 1.25; }
+.tl-total.clock { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--rule-strong); }
+.tl-total > span:first-child { font-weight: 700; font-size: 13px; white-space: nowrap; }
+.tl-total > span:not(:first-child) { text-align: center; }
 .total-hours { font-family: 'JetBrains Mono Variable', monospace; font-size: 13px; font-weight: 500; }
-.total-note { display: block; font-size: 11px; color: var(--faint); }
+.tl-total.across .total-hours { color: var(--muted); }
 .ramp { display: flex; gap: 2px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
 .empty { padding: 12px 0; }

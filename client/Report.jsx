@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {ChevronLeft, ChevronRight, Shuffle} from 'lucide-react';
 import {usePoll} from './poll.js';
-import {copyText, hoursGauge, noteMeta, period, periodSummary, projectNotes, timeline} from './derive.mjs';
+import {copyText, hoursGauges, noteMeta, period, periodSummary, projectNotes, timeline} from './derive.mjs';
 
 const SHOWN_DAYS = 3;
 
@@ -39,12 +39,12 @@ export default function Report({state}) {
   if (!log || !hours) return null;
   const t = timeline(log, p, state.today, hours);
   const summary = periodSummary(log);
-  const g = hoursGauge(p, state.today, hours);
+  const gauges = hoursGauges(p, state.today, hours);
   const order = t.lanes.map(l => l.project);
   const rankOf = n => (order.indexOf(n.project) + 1) || order.length + 1;
   const notes = projectNotes(state.tasks, log, offset === 0, state.workProjects, state.active, hours).sort((a, b) => rankOf(a) - rankOf(b));
   const quiet = notes.filter(n => n.quiet).map(n => n.project);
-  const cols = {gridTemplateColumns: `120px repeat(${t.days.length}, minmax(0, 1fr))`};
+  const cols = {gridTemplateColumns: `130px repeat(${t.days.length}, minmax(0, 1fr))`};
   const pick = s => { setScale(s); setOffset(0); };
   const copy = () => navigator.clipboard.writeText(copyText(p, summary, notes, state.today)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
 
@@ -54,22 +54,28 @@ export default function Report({state}) {
         <div className="report-title">
           <h1>{p.label}</h1>
           <p className="soft">{summary}</p>
-          {g.workDays > 0 && (
-            <div className="gauge">
-              <div className="gauge-head">
-                <span><span className="gauge-total">{g.total}h</span><span className="muted"> of {g.expected}h expected{g.soFar ? ' so far' : ''}</span></span>
-                <span className={`gauge-pct${g.pct > 100 ? ' warn' : ''}`}>{g.pct}%</span>
-              </div>
-              <div className="gauge-bar" role="img" aria-label={`${g.total} hours of ${g.expected} expected`}>
-                <span className="seen" style={{width: g.seenW}} />
-                <span className="reported" style={{width: g.reportedW}} />
-                <span className="over" style={{width: g.overW}} />
-                <span className="mark" style={{left: g.markX}} />
-              </div>
-              <p className="faint">{g.basis}</p>
-            </div>
-          )}
         </div>
+        <div className="head-right">
+        {gauges.workDays > 0 && (
+          <div className="gauges">
+            {gauges.gauges.map(g => (
+              <div className="gauge" key={g.name} title={g.title}>
+                <div className="gauge-name">{g.name}</div>
+                <div className="gauge-head">
+                  <span><span className="gauge-total">{g.total}h</span><span className="muted"> of {g.expected}h{g.soFar ? ' so far' : ''}</span></span>
+                  <span className={`gauge-pct${g.pct > 100 ? ' warn' : ''}`}>{g.pct}%</span>
+                </div>
+                <div className="gauge-bar" role="img" aria-label={`${g.name}: ${g.total} hours of ${g.expected} expected`}>
+                  <span className="seen" style={{width: g.measuredW}} />
+                  <span className="reported" style={{width: g.reportedW}} />
+                  <span className="over" style={{width: g.overW}} />
+                  <span className="mark" style={{left: g.markX}} />
+                </div>
+                <p className="faint">{g.basis}</p>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="controls">
           <div className="segmented" role="group" aria-label="Time scale">
             <button type="button" aria-pressed={scale === 'week'} onClick={() => pick('week')}>Week</button>
@@ -79,6 +85,7 @@ export default function Report({state}) {
             <button type="button" className="icon" aria-label="Previous period" onClick={() => setOffset(offset - 1)}><ChevronLeft size={18} /></button>
             <button type="button" className="icon" aria-label="Next period" disabled={offset === 0} onClick={() => setOffset(offset + 1)}><ChevronRight size={18} /></button>
           </div>
+        </div>
         </div>
       </div>
 
@@ -104,14 +111,14 @@ export default function Report({state}) {
               ))}
             </div>
           ))}
-          {t.lanes.length > 0 && (
-            <div className="tl-row tl-total" style={cols}>
-              <span>Total</span>
-              {t.totals.map((d, i) => <span key={t.days[i].day} title={d.title || undefined}><span className="total-hours">{d.label}</span>{d.note && <span className="total-note">{d.note}</span>}</span>)}
+          {t.lanes.length > 0 && [['clock', 'Clock time'], ['across', 'Across projects']].map(([key, name]) => (
+            <div className={`tl-row tl-total ${key}`} style={cols} key={key}>
+              <span>{name}</span>
+              {t.totals[key].map((d, i) => <span key={t.days[i].day} title={d.title || undefined}><span className="total-hours">{d.label}</span></span>)}
             </div>
-          )}
+          ))}
           <div className="legend">
-            <span>Less<span className="ramp" aria-hidden="true"><span className="key l1" /><span className="key l2" /><span className="key l3" /><span className="key l4" /></span>More hours: estimated from your commits and Claude turns</span>
+            <span>Less<span className="ramp" aria-hidden="true"><span className="key l1" /><span className="key l2" /><span className="key l3" /><span className="key l4" /></span>More hours on that project: estimated from your commits and Claude turns</span>
             <span><span className="key reported" />Includes time you reported</span>
             <span><span className="dot" />Something finished</span>
             <span><Shuffle size={14} className="warn" aria-hidden="true" />Moved onto other work</span>

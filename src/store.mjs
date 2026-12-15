@@ -127,16 +127,19 @@ export function hoursBetween(db, from, to) {
   const out = [];
   for (const projects of days.values()) {
     const cover = new Map();
+    // hours splits a minute shared by parallel projects, so a day never adds up to more than it had;
+    // full gives each project the whole minute, so parallel work adds up across projects.
     for (const entry of projects.values()) {
-      for (const [a, b] of sessions(entry.minutes)) for (let m = a; m < b; m++) cover.set(m, [...(cover.get(m) || []), entry]);
+      entry.full = 0;
+      for (const [a, b] of sessions(entry.minutes)) for (let m = a; m < b; m++) { cover.set(m, [...(cover.get(m) || []), entry]); entry.full++; }
     }
     for (const sharing of cover.values()) for (const entry of sharing) entry.hours += 1 / sharing.length;
-    for (const {minutes, ...entry} of projects.values()) out.push({...entry, hours: entry.hours / 60, reported: 0, reports: []});
+    for (const {minutes, ...entry} of projects.values()) out.push({...entry, hours: entry.hours / 60, full: entry.full / 60, reported: 0, reports: []});
   }
   // Reported time sits beside the measured hours, never merged into them, so the two stay distinguishable.
   for (const r of db.prepare("SELECT day, project, hours, text FROM log WHERE kind = 'time' AND day BETWEEN ? AND ? ORDER BY day, id").all(from, to)) {
     let row = out.find(o => o.day === r.day && o.project === r.project);
-    if (!row) out.push(row = {day: r.day, project: r.project, commits: 0, prompts: 0, hours: 0, reported: 0, reports: []});
+    if (!row) out.push(row = {day: r.day, project: r.project, commits: 0, prompts: 0, hours: 0, full: 0, reported: 0, reports: []});
     row.reported += r.hours;
     row.reports.push({hours: r.hours, text: r.text});
   }

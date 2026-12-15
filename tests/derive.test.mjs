@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {copyText, dueText, fmtHours, hoursGauge, hoursLevel, noteMeta, period, periodSummary, projectNotes, projectStatus, riskText, timeline, weekJournal, workingOn} from '../client/derive.mjs';
+import {copyText, dueText, fmtHours, hoursGauges, hoursLevel, noteMeta, period, periodSummary, projectNotes, projectStatus, riskText, timeline, weekJournal, workingOn} from '../client/derive.mjs';
 
 const today = '2026-12-15'; // a Tuesday
 const log = [
@@ -40,7 +40,7 @@ test('timeline shades and labels days by estimated hours', () => {
   assert.deepEqual(t.lanes.map(l => l.project), ['Game B', 'Tools', 'Game A'], 'most hours first');
   assert.deepEqual(t.days.map(d => d.day).slice(-2), ['2026-12-19', '2026-12-20'], 'a weekend day with hours gets a column');
   const [mon, tue] = t.lanes[0].cells;
-  assert.deepEqual([mon.label, mon.level, mon.title], ['7.5h', 4, 'About 7.5h seen: 31 commits, 40 Claude prompts\nFinished: Reproduced the crash']);
+  assert.deepEqual([mon.label, mon.level, mon.title], ['7.5h', 4, 'About 7.5h on this project: 31 commits, 40 Claude prompts\nFinished: Reproduced the crash']);
   assert.deepEqual([tue.label, tue.level], ['0.5h', 1], 'any activity shows as at least half an hour');
   assert.deepEqual([fmtHours(1.4), hoursLevel(1.4), hoursLevel(1.5), hoursLevel(3.5), hoursLevel(6)], ['1.5h', 1, 2, 3, 4]);
   assert.equal(t.switches[0], 'Launcher -> Game A, asked by Boss');
@@ -76,23 +76,27 @@ test('working-on splits now, queue and blocked; journal runs back to Monday', ()
   assert.deepEqual(j[1].switches, ['Launcher -> Game A, asked by Boss']);
 });
 
-test('daily totals and the 38-hour gauge include reported time', () => {
+test('clock time counts each minute once; across projects adds each project in full', () => {
   const p = period('week', today);
+  // Game A and Game B ran side by side: 6h and 3h of their own time, sharing the clock as 4.5h and 1.5h.
   const hours = [
-    {day: '2026-12-14', project: 'Game A', hours: 6, commits: 1, prompts: 4, reported: 0, reports: []},
-    {day: '2026-12-14', project: 'Game B', hours: 1, commits: 0, prompts: 2, reported: 2, reports: [{hours: 2, text: 'Unreal testing'}]},
+    {day: '2026-12-14', project: 'Game A', hours: 4.5, full: 6, commits: 1, prompts: 4, reported: 0, reports: []},
+    {day: '2026-12-14', project: 'Game B', hours: 1.5, full: 3, commits: 0, prompts: 2, reported: 2, reports: [{hours: 2, text: 'Unreal testing'}]},
   ];
   const t = timeline([], p, today, hours);
-  assert.deepEqual(t.totals[0], {label: '9h', note: 'incl. 2h reported', title: 'About 7h seen, 2h reported'});
-  assert.equal(t.totals[1].label, '', 'an empty day has no total');
+  assert.deepEqual(t.totals.clock[0], {label: '8h', title: 'Each minute counted once, incl. 2h reported'});
+  assert.deepEqual(t.totals.across[0], {label: '11h', title: "Every project's own time, added up, incl. 2h reported"});
+  assert.equal(t.totals.clock[1].label, '', 'an empty day has no total');
   const b = t.lanes.find(l => l.project === 'Game B').cells[0];
-  assert.equal(b.label, '3h');
+  assert.equal(b.label, '5h', "a cell shows the project's own time plus what was reported");
   assert.ok(b.reported);
-  assert.match(b.title, /About 1h seen: 0 commits, 2 Claude prompts\n2h reported: Unreal testing/);
-  const g = hoursGauge(p, today, hours);
-  assert.deepEqual([g.total, g.expected, g.workDays, g.soFar, g.pct], [9, 15, 2, true, 59], 'Mon and Tue so far at 7.6h each');
-  assert.deepEqual([g.seenW, g.overW], [`${(7 / 15.2) * 100}%`, '0%']);
-  const over = hoursGauge(period('week', '2026-12-11'), '2026-12-15', [{hours: 40, reported: 0}]);
+  assert.match(b.title, /About 3h on this project: 0 commits, 2 Claude prompts\n2h reported: Unreal testing/);
+  const {workDays, gauges: [c, a]} = hoursGauges(p, today, hours);
+  assert.equal(workDays, 2);
+  assert.deepEqual([c.name, c.total, c.expected, c.soFar, c.pct], ['Clock time', 8, 15, true, 53], 'Mon and Tue so far at 7.6h each');
+  assert.deepEqual([c.measuredW, c.reportedW, c.overW], [`${(6 / 15.2) * 100}%`, `${(2 / 15.2) * 100}%`, '0%']);
+  assert.deepEqual([a.name, a.total, a.pct], ['Across projects', 11, 72]);
+  const {gauges: [over]} = hoursGauges(period('week', '2026-12-11'), '2026-12-15', [{hours: 40, reported: 0}]);
   assert.deepEqual([over.expected, over.pct, over.soFar, over.markX], [38, 105, false, `${(38 / 40) * 100}%`]);
 });
 
