@@ -124,12 +124,14 @@ export function weekJournal(log, today) {
   return days;
 }
 
-export function projectStatus(open) {
+// active: the project had recorded activity in the last few days, so its open todo work is under way
+// even if no agent has moved the task to doing yet.
+export function projectStatus(open, active = false) {
   if (!open.length) return {text: 'No open work', tone: 'muted'};
   const risky = open.find(late);
   if (risky) return {text: `At risk: ${fmtDay(risky.agent_when)}, asked for ${fmtDay(risky.due)}`, tone: 'warn'};
   const blocked = open.find(t => t.status === 'waiting');
-  const doing = open.filter(t => t.status === 'doing');
+  const doing = open.filter(t => t.status === 'doing' || (active && t.status === 'todo'));
   if (!doing.length && blocked) return {text: 'Blocked', tone: 'warn'};
   if (doing.length) {
     const when = doing.map(whenOf).filter(Boolean).sort()[0];
@@ -139,14 +141,14 @@ export function projectStatus(open) {
 }
 
 // The current period also lists every known work project, even with nothing logged.
-export function projectNotes(tasks, log, current, known = []) {
+export function projectNotes(tasks, log, current, known = [], active = []) {
   const names = [...new Set([...log.filter(l => l.kind !== 'switch').map(l => l.project), ...(current ? [...tasks.map(t => t.project), ...known] : [])])];
   return names.map(project => {
     const open = tasks.filter(t => t.project === project);
     const done = log.filter(l => l.project === project && l.kind === 'done');
     return {
       project,
-      status: current ? projectStatus(open) : null,
+      status: current ? projectStatus(open, active.includes(project)) : null,
       done: done.map(l => `${l.text} (${fmtDay(l.day).slice(0, -4)})`),
       open: current ? open.map(t => `${t.title}${t.status === 'waiting' && t.agent_why ? `, waiting: ${t.agent_why}` : ''}`) : [],
     };

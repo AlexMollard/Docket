@@ -57,6 +57,9 @@ test('dates, risk and status read from due and agent_when', () => {
   assert.equal(projectStatus([{status: 'doing', due: '2026-12-17'}]).text, 'On track, due Thu 17 Dec');
   assert.equal(projectStatus([{status: 'waiting'}]).text, 'Blocked');
   assert.equal(projectStatus([{status: 'todo'}]).text, 'Not started');
+  assert.equal(projectStatus([{status: 'todo'}], true).text, 'In progress', 'recent activity means work is under way');
+  assert.equal(projectStatus([{status: 'todo', due: '2026-12-17'}], true).text, 'On track, due Thu 17 Dec');
+  assert.equal(projectStatus([{status: 'waiting'}], true).text, 'Blocked');
   assert.equal(projectStatus([]).text, 'No open work');
 });
 

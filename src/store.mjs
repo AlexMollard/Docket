@@ -249,8 +249,15 @@ export function stats(db, {now = new Date()} = {}) {
   };
 }
 
+// Projects with recorded activity in the last `days` days, today included.
+export function activeProjects(db, {days = 3, now = new Date()} = {}) {
+  const since = localDay(new Date(now.getTime() - (days - 1) * 86400000));
+  return db.prepare("SELECT project FROM moments WHERE day >= ? UNION SELECT project FROM log WHERE day >= ? AND kind IN ('worked','done') ORDER BY project")
+    .all(since, since).map(r => r.project);
+}
+
 export function state(db, {now = new Date()} = {}) {
-  return {tasks: listTasks(db), log: recentLog(db, {now}), stats: stats(db, {now}), projects: projects(db), today: localDay(now)};
+  return {tasks: listTasks(db), log: recentLog(db, {now}), stats: stats(db, {now}), projects: projects(db), active: activeProjects(db, {now}), today: localDay(now)};
 }
 
 // Plain-text facts for an agent to turn into the boss-facing summary.

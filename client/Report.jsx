@@ -15,7 +15,7 @@ export default function Report({state}) {
   const summary = periodSummary(log);
   const order = t.lanes.map(l => l.project);
   const rankOf = n => (order.indexOf(n.project) + 1) || order.length + 1;
-  const notes = projectNotes(state.tasks, log, offset === 0, state.workProjects).sort((a, b) => rankOf(a) - rankOf(b));
+  const notes = projectNotes(state.tasks, log, offset === 0, state.workProjects, state.active).sort((a, b) => rankOf(a) - rankOf(b));
   const cols = {gridTemplateColumns: `120px repeat(${t.days.length}, minmax(0, 1fr))`};
   const pick = s => { setScale(s); setOffset(0); };
   const copy = () => navigator.clipboard.writeText(copyText(p, summary, notes)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });

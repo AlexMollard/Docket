@@ -42,12 +42,14 @@ http.createServer(async (req, res) => {
   res.writeHead(200, {'content-type': types[path.extname(file)] || 'application/octet-stream'}).end(body);
 }).listen(PORT, '127.0.0.1', () => console.log(`Docket on http://127.0.0.1:${PORT}`));
 
-// Commits made outside agent sessions only show up through backfill, so read the last two days of commits now and
-// every 15 minutes. It runs git in every work repo, so it runs in its own process to keep the UI responsive.
-const refresh = () => {
-  const since = localDay(new Date(Date.now() - 86400000));
+// Commits made outside agent sessions only show up through backfill. On start, catch up from the last day with a
+// recorded commit (60 days back when there is none), so time with the app closed is not lost; then every 15
+// minutes read the last two days. It runs git in every work repo, so it runs in its own process.
+const yesterday = () => localDay(new Date(Date.now() - 86400000));
+const refresh = (since = yesterday()) => {
   execFile(process.execPath, ['--no-warnings', path.join(path.dirname(fileURLToPath(import.meta.url)), 'backfill.mjs'), since, '--commits'],
     {timeout: 600000, windowsHide: true}, error => { if (error) console.error(`Backfill failed: ${error.message}`); });
 };
-refresh();
-setInterval(refresh, 15 * 60000).unref();
+const lastCommitDay = db.prepare("SELECT MAX(day) AS day FROM moments WHERE kind = 'commit'").get().day;
+refresh([lastCommitDay || localDay(new Date(Date.now() - 60 * 86400000)), yesterday()].sort()[0]);
+setInterval(() => refresh(), 15 * 60000).unref();

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {addLog, addMoment, estimateHours, hoursBetween, listTasks, logBetween, openStore, recentLog, removeLog, report, stats, updateLog, upsertTask} from '../src/store.mjs';
+import {activeProjects, addLog, addMoment, estimateHours, hoursBetween, listTasks, logBetween, openStore, recentLog, removeLog, report, stats, updateLog, upsertTask} from '../src/store.mjs';
 
 const now = new Date('2026-12-15T10:00:00');
 
@@ -69,6 +69,14 @@ test('estimates hours from moments that join into sessions', () => {
     {day: '2026-12-14', project: 'P', commits: 1, prompts: 2, hours: +((25 + 15) / 60).toFixed(4)},
     {day: '2026-12-14', project: 'Q', commits: 0, prompts: 1, hours: 0.25},
   ]);
+});
+
+test('active projects are those with activity in the last three days', () => {
+  const db = openStore(':memory:');
+  addMoment(db, {kind: 'prompt', project: 'Recent', at: new Date(2026, 11, 13, 9, 0), ref: 'a'});
+  addMoment(db, {kind: 'commit', project: 'Old', at: new Date(2026, 11, 12, 23, 0), ref: 'b'});
+  addLog(db, {kind: 'worked', project: 'Logged', text: 'w', day: '2026-12-15'}, {now});
+  assert.deepEqual(activeProjects(db, {now}), ['Logged', 'Recent']);
 });
 
 test('time spent on two projects at once is split between them', () => {
